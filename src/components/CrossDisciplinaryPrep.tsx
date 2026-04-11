@@ -133,32 +133,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
         case 'navigator':
           output = {
             drivingQuestion: '如何设计一辆既节能又高效的新能源汽车？',
-            knowledgeGraph: {
-              nodes: [
-                { id: 'car', label: '汽车', type: 'core' },
-                { id: 'energy', label: '能量', type: 'concept' },
-                { id: 'motion', label: '运动', type: 'concept' },
-                { id: 'design', label: '设计', type: 'skill' },
-                { id: 'data', label: '数据', type: 'skill' },
-                { id: 'physics', label: '物理', type: 'subject' },
-                { id: 'math', label: '数学', type: 'subject' },
-                { id: 'it', label: '信息技术', type: 'subject' },
-                { id: 'tech', label: '通用技术', type: 'subject' }
-              ],
-              links: [
-                { source: 'car', target: 'energy' },
-                { source: 'car', target: 'motion' },
-                { source: 'car', target: 'design' },
-                { source: 'car', target: 'data' },
-                { source: 'energy', target: 'physics' },
-                { source: 'motion', target: 'physics' },
-                { source: 'motion', target: 'math' },
-                { source: 'design', target: 'it' },
-                { source: 'design', target: 'tech' },
-                { source: 'data', target: 'math' },
-                { source: 'data', target: 'it' }
-              ]
-            } as KnowledgeGraph,
+            knowledgeGraph: mockCarKnowledgeGraph,
             gradeSuggestions: {
               '小学': '通过简单模型了解汽车基本构造，培养科学兴趣',
               '初中': '探究汽车运动原理，理解能量转化，学习基础编程',
@@ -354,32 +329,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
     const design: TeachingDesign = {
       topic: topic,
       drivingQuestion: agentOutputs.navigator?.drivingQuestion || '',
-      knowledgeGraph: agentOutputs.navigator?.knowledgeGraph || ({
-        nodes: [
-          { id: 'car', label: '汽车', type: 'core' },
-          { id: 'energy', label: '能量', type: 'concept' },
-          { id: 'motion', label: '运动', type: 'concept' },
-          { id: 'design', label: '设计', type: 'skill' },
-          { id: 'data', label: '数据', type: 'skill' },
-          { id: 'physics', label: '物理', type: 'subject' },
-          { id: 'math', label: '数学', type: 'subject' },
-          { id: 'it', label: '信息技术', type: 'subject' },
-          { id: 'tech', label: '通用技术', type: 'subject' }
-        ],
-        links: [
-          { source: 'car', target: 'energy' },
-          { source: 'car', target: 'motion' },
-          { source: 'car', target: 'design' },
-          { source: 'car', target: 'data' },
-          { source: 'energy', target: 'physics' },
-          { source: 'motion', target: 'physics' },
-          { source: 'motion', target: 'math' },
-          { source: 'design', target: 'it' },
-          { source: 'design', target: 'tech' },
-          { source: 'data', target: 'math' },
-          { source: 'data', target: 'it' }
-        ]
-      } as KnowledgeGraph),
+      knowledgeGraph: agentOutputs.navigator?.knowledgeGraph || mockCarKnowledgeGraph,
       objectives: agentOutputs.designer?.objectives || [],
       activities: agentOutputs.designer?.activitySequence?.map((a: any) => ({
         id: `act-${a.name}`,
