@@ -1,60 +1,142 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import type { User, NavSection } from '@/types';
 import { LoginPage } from '@/components/LoginPage';
 import { CaseShowcase } from '@/components/CaseShowcase';
 import { CrossDisciplinaryPrep } from '@/components/CrossDisciplinaryPrep';
+import { EditUserDialog } from '@/components/EditUserDialog';
+import { ChangePasswordDialog } from '@/components/ChangePasswordDialog';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { 
-  BookOpen, 
-  Users, 
-  LogOut, 
+import {
+  BookOpen,
+  Users,
+  LogOut,
   Menu,
   X,
   Lightbulb,
   GraduationCap
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { getSession, clearSession, logoutUser, validateSession } from '@/lib/session';
 
 function App() {
   const [user, setUser] = useState<User | null>(null);
   const [activeSection, setActiveSection] = useState<NavSection>('cases');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [changePasswordDialogOpen, setChangePasswordDialogOpen] = useState(false);
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
+
+  // 在组件挂载时检查会话
+  useEffect(() => {
+    const checkSession = async () => {
+      try {
+        const session = getSession();
+        if (session) {
+          // 验证会话是否有效
+          const isValid = await validateSession(session.sessionId);
+          if (isValid) {
+            // 恢复用户状态
+            setUser({
+              id: session.userId,
+              username: session.username,
+              name: session.nickname,
+              is_admin: session.is_admin || 0,
+            });
+            // 非管理员重定向到备课区
+            if (!session.is_admin) {
+              setActiveSection('prep');
+            }
+            toast.success(`欢迎回来，${session.nickname}！`);
+          } else {
+            // 会话无效，清空
+            clearSession();
+          }
+        }
+      } catch (error) {
+        console.error('会话检查失败:', error);
+      } finally {
+        setIsCheckingSession(false);
+      }
+    };
+
+    checkSession();
+  }, []);
 
   // 处理登录
-  const handleLogin = (userData: { username: string; name: string }) => {
+  const handleLogin = (userData: { username: string; name: string; is_admin?: number }) => {
     setUser({
       id: '1',
       username: userData.username,
       name: userData.name,
+      is_admin: userData.is_admin || 0,
     });
+    // 非管理员登录后自动切换到备课区
+    if (!userData.is_admin) {
+      setActiveSection('prep');
+    } else {
+      setActiveSection('cases');
+    }
     toast.success(`欢迎回来，${userData.name}！`);
   };
 
   // 处理登出
-  const handleLogout = () => {
-    setUser(null);
-    setActiveSection('cases');
-    toast.success('已安全退出');
+  const handleLogout = async () => {
+    try {
+      const session = getSession();
+      if (session) {
+        // 调用后端登出接口
+        await logoutUser(session.sessionId);
+      }
+    } catch (error) {
+      console.error('登出错误:', error);
+      // 即使出错也清空本地状态
+      clearSession();
+    } finally {
+      setUser(null);
+      setActiveSection('cases');
+      toast.success('已安全退出');
+    }
+  };
+
+  // 处理编辑用户信息
+  const handleEditUser = (updatedUser: User, password: string) => {
+    // 更新本地用户状态
+    setUser(updatedUser);
+    
+    // 记录用户编辑（用于审计或其他目的）
+    if (password) {
+      console.log('密码已在后端修改');
+    } else {
+      console.log('用户信息已在后端更新:', updatedUser);
+    }
   };
 
   // 渲染侧边栏
   const renderSidebar = () => {
     if (!user) return null;
 
-    const navItems = [
-      { id: 'cases' as NavSection, name: '人工智能案例展示交流区', icon: BookOpen },
+    // 仅管理员可见的菜单项
+    let navItems = [
       { id: 'prep' as NavSection, name: '跨学科备课区', icon: Users },
     ];
 
+    // 如果是管理员，添加案例展示菜单
+    if (user.is_admin) {
+      navItems.unshift({
+        id: 'cases' as NavSection,
+        name: '人工智能案例展示交流区',
+        icon: BookOpen,
+      });
+    }
+
     return (
-      <div 
-        className={`bg-slate-900 text-white transition-all duration-300 flex flex-col ${
-          sidebarCollapsed ? 'w-16' : 'w-64'
-        }`}
+      <div
+        className={`bg-slate-900 text-white transition-all duration-300 flex flex-col ${sidebarCollapsed ? 'w-16' : 'w-64'
+          }`}
       >
         {/* Logo区域 */}
-        <div className="p-4 flex items-center justify-between border-b border-slate-700">
+        <div className="p-4 flex items-center justify-between border-b border-slate-700 whitespace-nowrap">
           {!sidebarCollapsed && (
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-purple-600 rounded-lg flex items-center justify-center">
@@ -63,9 +145,9 @@ function App() {
               <span className="font-bold text-sm">跨学科备课系统</span>
             </div>
           )}
-          <Button 
-            variant="ghost" 
-            size="icon" 
+          <Button
+            variant="ghost"
+            size="icon"
             onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
             className="text-slate-400 hover:text-white hover:bg-slate-800"
           >
@@ -83,11 +165,10 @@ function App() {
                 <button
                   key={item.id}
                   onClick={() => setActiveSection(item.id)}
-                  className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg transition-all ${
-                    isActive 
-                      ? 'bg-blue-600 text-white' 
+                  className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg transition-all whitespace-nowrap ${isActive
+                      ? 'bg-blue-600 text-white'
                       : 'text-slate-400 hover:bg-slate-800 hover:text-white'
-                  }`}
+                    }`}
                   title={sidebarCollapsed ? item.name : undefined}
                 >
                   <Icon className="w-5 h-5 shrink-0" />
@@ -104,7 +185,10 @@ function App() {
         <div className="p-4 border-t border-slate-700">
           {!sidebarCollapsed ? (
             <div className="space-y-3">
-              <div className="flex items-center gap-3">
+              <div 
+                className="flex items-center gap-3 px-2 py-2 rounded-full hover:bg-slate-800 cursor-pointer transition-colors"
+                onClick={() => setEditDialogOpen(true)}
+              >
                 <div className="w-10 h-10 bg-gradient-to-br from-green-400 to-blue-500 rounded-full flex items-center justify-center">
                   <GraduationCap className="w-5 h-5 text-white" />
                 </div>
@@ -113,9 +197,9 @@ function App() {
                   <p className="text-xs text-slate-400 truncate">{user.username}</p>
                 </div>
               </div>
-              <Button 
-                variant="ghost" 
-                size="sm" 
+              <Button
+                variant="ghost"
+                size="sm"
                 onClick={handleLogout}
                 className="w-full text-slate-400 hover:text-white hover:bg-slate-800"
               >
@@ -124,9 +208,9 @@ function App() {
               </Button>
             </div>
           ) : (
-            <Button 
-              variant="ghost" 
-              size="icon" 
+            <Button
+              variant="ghost"
+              size="icon"
               onClick={handleLogout}
               className="w-full text-slate-400 hover:text-white hover:bg-slate-800"
               title="退出登录"
@@ -141,9 +225,23 @@ function App() {
 
   // 渲染主内容区
   const renderMainContent = () => {
+    if (isCheckingSession) {
+      return (
+        <div className="w-full h-screen flex items-center justify-center bg-slate-50">
+          <div className="text-center">
+            <div className="w-12 h-12 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin mx-auto mb-4" />
+            <p className="text-slate-600">加载中...</p>
+          </div>
+        </div>
+      );
+    }
+
     if (!user) {
       return <LoginPage onLogin={handleLogin} />;
     }
+
+    // 非管理员尝试访问案例区时自动切换到备课区
+    const currentSection = activeSection === 'cases' && !user.is_admin ? 'prep' : activeSection;
 
     return (
       <div className="flex-1 flex flex-col h-screen overflow-hidden bg-slate-50">
@@ -152,11 +250,11 @@ function App() {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-xl font-bold text-slate-800">
-                {activeSection === 'cases' ? '人工智能案例展示交流区' : '跨学科备课区'}
+                {currentSection === 'cases' ? '人工智能案例展示交流区' : '跨学科备课区'}
               </h1>
               <p className="text-sm text-slate-500">
-                {activeSection === 'cases' 
-                  ? '浏览、编辑和评论跨学科AI教学案例' 
+                {currentSection === 'cases'
+                  ? '浏览、编辑和评论跨学科AI教学案例'
                   : '使用智能体协同设计跨学科教学方案'}
               </p>
             </div>
@@ -173,7 +271,7 @@ function App() {
         <main className="flex-1 overflow-hidden p-6">
           <ScrollArea className="h-full">
             <div className="max-w-6xl mx-auto">
-              {activeSection === 'cases' ? <CaseShowcase /> : <CrossDisciplinaryPrep />}
+              {currentSection === 'cases' ? <CaseShowcase /> : <CrossDisciplinaryPrep />}
             </div>
           </ScrollArea>
         </main>
@@ -185,6 +283,20 @@ function App() {
     <div className="flex h-screen">
       {renderSidebar()}
       {renderMainContent()}
+      <EditUserDialog
+        open={editDialogOpen}
+        user={user}
+        onOpenChange={setEditDialogOpen}
+        onSave={handleEditUser}
+        onChangePassword={() => {
+          setEditDialogOpen(false);
+          setChangePasswordDialogOpen(true);
+        }}
+      />
+      <ChangePasswordDialog
+        open={changePasswordDialogOpen}
+        onOpenChange={setChangePasswordDialogOpen}
+      />
     </div>
   );
 }

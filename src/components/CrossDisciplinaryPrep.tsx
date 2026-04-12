@@ -26,7 +26,22 @@ import {
 import { toast } from 'sonner';
 import { KnowledgeGraph as KnowledgeGraphComponent } from './KnowledgeGraph';
 
-
+const mockCarKnowledgeGraph: KnowledgeGraph = {
+  nodes: [
+    { id: 'car', label: '汽车', type: 'concept', subject: '通用技术', grade: '高中' },
+    { id: 'energy', label: '能量', type: 'concept', subject: '物理', grade: '高中' },
+    { id: 'motion', label: '运动', type: 'concept', subject: '物理', grade: '高中' },
+    { id: 'physics', label: '物理学', type: 'standard', subject: '物理', grade: '高中' },
+    { id: 'math', label: '数学', type: 'standard', subject: '数学', grade: '高中' },
+  ],
+  links: [
+    { id: 'link-1', source: 'car', target: 'energy', type: 'related' },
+    { id: 'link-2', source: 'car', target: 'motion', type: 'related' },
+    { id: 'link-3', source: 'energy', target: 'physics', type: 'leads_to' },
+    { id: 'link-4', source: 'motion', target: 'physics', type: 'leads_to' },
+    { id: 'link-5', source: 'motion', target: 'math', type: 'leads_to' },
+  ],
+};
 
 export const CrossDisciplinaryPrep: React.FC = () => {
   const [currentStep, setCurrentStep] = useState<PrepStep>('start');
@@ -86,8 +101,9 @@ export const CrossDisciplinaryPrep: React.FC = () => {
       }
       
       // 调用后端API
-      const response = await fetch('/api/chat', {
-        method: 'POST',
+      const backendURL = '/api/chat' // 'http://localhost:3000/api/chat' // star
+      const response = await fetch(backendURL, {
+        method: 'post',
         headers: {
           'Content-Type': 'application/json',
         },
