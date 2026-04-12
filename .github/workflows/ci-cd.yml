@@ -2,9 +2,10 @@ name: CI/CD Pipeline
 
 on:
   pull_request:
-    branches: [main]
+    branches: [master]
   push:
-    branches: [main]
+    branches: [master]
+  workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
@@ -43,9 +44,9 @@ jobs:
           # Example: pytest tests/ -v
           # If no tests exist yet, this step will pass
 
-  # Push 到 main 时构建并部署 Docker 镜像
+  # Push 到 master 时构建并部署 Docker 镜像
   build-and-deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
       contents: read
