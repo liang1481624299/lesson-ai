@@ -4,6 +4,7 @@ export interface User {
   username: string;
   name: string;
   avatar?: string;
+  is_admin?: number; // 0 = 非管理员, 1 = 管理员
 }
 
 // 案例主题
