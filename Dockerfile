@@ -30,8 +30,8 @@ COPY --from=builder /usr/local/bin /usr/local/bin
 # 复制应用代码
 COPY . .
 
-# 更改文件所有权
-RUN chown -R appuser:appuser /app
+# 预创建运行时数据目录，避免非 root 用户无法写入挂载卷
+RUN mkdir -p /data && chown -R appuser:appuser /app /data
 
 # 切换到非 root 用户
 USER appuser
