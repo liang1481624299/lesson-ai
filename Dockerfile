@@ -1,47 +1,59 @@
-# 多阶段构建 - 最小化镜像体积
-FROM python:3.10-slim AS builder
+ARG PYTHON_VERSION=3.12
+
+FROM python:${PYTHON_VERSION}-slim AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
+
+COPY --from=ghcr.io/astral-sh/uv:0.8.15 /uv /uvx /bin/
 
 WORKDIR /app
 
-# 安装 uv（更快的包管理器）
-RUN pip install --no-cache-dir uv
-
-# 复制依赖文件
 COPY pyproject.toml uv.lock ./
 
-# 安装依赖到虚拟环境
-RUN uv venv /app/.venv && \
-    . /app/.venv/bin/activate && \
-    uv pip install --system --no-cache-dir -r pyproject.toml
+# 仅同步锁定的生产依赖，运行时代码直接从工作目录加载。
+RUN uv sync --frozen --no-dev --no-install-project
 
-# 生产阶段 - 使用更小的基础镜像
-FROM python:3.12-slim AS production
+FROM python:${PYTHON_VERSION}-slim AS production
 
-# 设置工作目录
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH"
+
 WORKDIR /app
 
-# 创建非 root 用户（安全性）
-RUN groupadd -r appuser && useradd -r -g appuser -d /app -s /sbin/nologin appuser
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gosu libgomp1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 appuser \
+    && useradd --system --uid 10001 --gid appuser --home-dir /app --create-home --shell /usr/sbin/nologin appuser
 
-# 从 builder 阶段复制已安装的包
-COPY --from=builder /usr/local/lib/python3.10/site-packages /usr/local/lib/python3.10/site-packages
-COPY --from=builder /usr/local/bin /usr/local/bin
-
-# 复制应用代码
+COPY --from=builder /app/.venv /app/.venv
 COPY . .
 
-# 预创建运行时数据目录，避免非 root 用户无法写入挂载卷
-RUN mkdir -p /data && chown -R appuser:appuser /app /data
+RUN mkdir -p /data \
+    && chown -R appuser:appuser /app /data \
+    && printf '%s\n' \
+        '#!/bin/sh' \
+        'set -eu' \
+        '' \
+        'if [ "$(id -u)" = "0" ]; then' \
+        '  mkdir -p /data' \
+        '  chown -R appuser:appuser /data' \
+        '  exec gosu appuser "$@"' \
+        'fi' \
+        '' \
+        'exec "$@"' \
+        > /usr/local/bin/docker-entrypoint.sh \
+    && chmod +x /usr/local/bin/docker-entrypoint.sh
 
-# 切换到非 root 用户
-USER appuser
-
-# 暴露端口
 EXPOSE 8000
 
-# 健康检查
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')" || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD ["python", "-c", "import os, urllib.request; port = os.getenv('SERVER_PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/ready')"]
 
-# 启动命令
-CMD ["python", "main.py"]
+ENTRYPOINT ["docker-entrypoint.sh"]
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

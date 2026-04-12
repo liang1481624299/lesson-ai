@@ -1,28 +1,30 @@
-version: '3.8'
-
 services:
   backend:
-    build:
-      context: ../..
-      dockerfile: Dockerfile
-      target: production
-    container_name: couda-backend
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE is required}
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${SERVER_PORT:-8000}:8000"
+      - "127.0.0.1:${SERVER_PORT:-8000}:${SERVER_PORT:-8000}"
     environment:
-      - SERVER_PORT=8000
-      - ZHIPUAI_API_KEY=${ZHIPUAI_API_KEY}
-      - NEO4J_URI=${NEO4J_URI}
-      - NEO4J_USERNAME=${NEO4J_USERNAME}
-      - NEO4J_PASSWORD=${NEO4J_PASSWORD}
-      - USER_AUTH_DB_PATH=${USER_AUTH_DB_PATH:-/data/user_auth.db}
-      - CHROMA_PERSIST=${CHROMA_PERSIST:-false}
-      - CHROMA_PERSIST_DIR=${CHROMA_PERSIST_DIR:-/data/chroma}
+      SERVER_PORT: "${SERVER_PORT:-8000}"
+      ZHIPUAI_API_KEY: "${ZHIPUAI_API_KEY:?ZHIPUAI_API_KEY is required}"
+      NEO4J_URI: "${NEO4J_URI:-}"
+      NEO4J_USERNAME: "${NEO4J_USERNAME:-}"
+      NEO4J_PASSWORD: "${NEO4J_PASSWORD:-}"
+      NEO4J_REQUIRED: "${NEO4J_REQUIRED:-false}"
+      USER_AUTH_DB_PATH: "${USER_AUTH_DB_PATH:-/data/user_auth.db}"
+      SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-168}"
+      CHROMA_PERSIST: "${CHROMA_PERSIST:-false}"
+      CHROMA_PERSIST_DIR: "${CHROMA_PERSIST_DIR:-/data/chroma}"
+    command:
+      - sh
+      - -c
+      - exec uvicorn main:app --host 0.0.0.0 --port "${SERVER_PORT:-8000}"
     volumes:
       - backend_data:/data
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      test:
+        - CMD-SHELL
+        - python -c "import os, urllib.request; port = os.getenv('SERVER_PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/ready')"
       interval: 30s
       timeout: 10s
       retries: 3
