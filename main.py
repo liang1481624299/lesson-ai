@@ -1,14 +1,15 @@
 """
 FastAPI 后端服务 - 智谱清言流式接口 + 用户认证系统
 """
-import os
+from os import getenv
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Cookie
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from zhipuai import ZhipuAI
-import chromadb
+from chromadb import Client
 from user_auth import UserAuthManager
+from neo4j import GraphDatabase
 
 # 加载环境变量
 load_dotenv()
@@ -18,7 +19,7 @@ app = FastAPI(title="智谱清言 API 服务", version="1.0.0")
 
 def get_api_key() -> str:
     """获取 API Key"""
-    api_key = os.getenv("ZHIPUAI_API_KEY")
+    api_key = getenv("ZHIPUAI_API_KEY")
     if not api_key:
         raise ValueError("未配置 ZHIPUAI_API_KEY 环境变量")
     return api_key
@@ -43,7 +44,6 @@ class ChromaConnection:
         """初始化 Chroma 客户端"""
         try:
             # 创建 Chroma 客户端（使用内存存储）
-            print("正在初始化 Chroma 客户端...")
             # 导入必要的模块
             from chromadb.config import Settings
             from chromadb.utils import embedding_functions
@@ -61,7 +61,7 @@ class ChromaConnection:
             )
             
             # 创建客户端
-            self.client = chromadb.Client(settings=settings)
+            self.client = Client(settings=settings)
             print("Chroma 数据库连接成功")
         except Exception as e:
             print(f"Chroma 数据库连接失败: {str(e)}")
@@ -86,6 +86,44 @@ class ChromaConnection:
 
 # 创建 Chroma 连接实例
 chroma_conn = ChromaConnection()
+
+
+# Neo4j 数据库连接
+class Neo4jConnection:
+    """Neo4j 数据库连接管理"""
+    _instance = None
+    
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super(Neo4jConnection, cls).__new__(cls)
+            cls._instance._initialize()
+        return cls._instance
+    
+    def _initialize(self):
+        """初始化数据库连接"""
+        uri = getenv("NEO4J_URI")
+        username = getenv("NEO4J_USERNAME")
+        password = getenv("NEO4J_PASSWORD")
+        
+        if not all([uri, username, password]):
+            raise ValueError("未配置 Neo4j 数据库连接信息")
+        
+        try:
+            self.driver = GraphDatabase.driver(uri, auth=(username, password))
+            # 测试连接
+            self.driver.verify_connectivity()
+            print("Neo4j 数据库连接成功")
+        except Exception as e:
+            raise ValueError(f"Neo4j 数据库连接失败: {str(e)}")
+    
+    def close(self):
+        """关闭数据库连接"""
+        if hasattr(self, 'driver'):
+            self.driver.close()
+
+
+# 创建 Neo4j 连接实例
+neo4j_conn = Neo4jConnection()
 
 
 class ChatRequest(BaseModel):
@@ -116,6 +154,102 @@ def generate_stream(message: str, model: str = "glm-4"):
         
     except Exception as e:
         yield f"data: [ERROR] {str(e)}\n\n"
+
+
+# Neo4j 数据库操作接口
+class CreateNodeRequest(BaseModel):
+    """创建节点请求模型"""
+    label: str
+    properties: dict
+    
+@app.post("/api/neo4j/create-node")
+async def create_node(request: CreateNodeRequest):
+    """
+    创建 Neo4j 节点
+    
+    Args:
+        request: 创建节点请求
+    """
+    try:
+        with neo4j_conn.driver.session() as session:
+            query = f"CREATE (n:{request.label}) SET n = $properties RETURN n"
+            result = session.run(query, properties=request.properties)
+            node = result.single()
+            return {"success": True, "node": dict(node["n"])}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"创建节点失败: {str(e)}")
+      
+@app.get("/api/neo4j/get-nodes")
+async def get_nodes(label: str = None):
+    """
+    获取 Neo4j 节点
+    
+    Args:
+        label: 节点标签（可选）
+    """
+    try:
+        with neo4j_conn.driver.session() as session:
+            if label:
+                query = f"MATCH (n:{label}) RETURN n"
+            else:
+                query = "MATCH (n) RETURN n"
+            result = session.run(query)
+            nodes = [dict(record["n"]) for record in result]
+            return {"success": True, "nodes": nodes}      
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取节点失败: {str(e)}")
+
+@app.post("/api/neo4j/create-relationship")
+async def create_relationship(
+    start_label: str,
+    start_property: dict,
+    end_label: str,
+    end_property: dict,
+    relationship_type: str,
+    rel_properties: dict = None
+):
+    """
+    创建 Neo4j 关系
+    
+    Args:
+        start_label: 起始节点标签
+        start_property: 起始节点属性（用于匹配）
+        end_label: 结束节点标签
+        end_property: 结束节点属性（用于匹配）
+        relationship_type: 关系类型
+        rel_properties: 关系属性（可选）
+    """
+    try:
+        with neo4j_conn.driver.session() as session:
+            # 构建查询
+            start_match = " AND ".join([f"s.{k} = ${k}_start" for k in start_property.keys()])
+            end_match = " AND ".join([f"e.{k} = ${k}_end" for k in end_property.keys()])
+            
+            query = f"""
+            MATCH (s:{start_label}) WHERE {start_match}
+            MATCH (e:{end_label}) WHERE {end_match}
+            CREATE (s)-[r:{relationship_type}]->(e)
+            """
+            
+            if rel_properties:
+                query += " SET r = $rel_properties"
+            
+            query += " RETURN r"
+            
+            # 构建参数
+            params = {}
+            for k, v in start_property.items():
+                params[f"{k}_start"] = v
+            for k, v in end_property.items():
+                params[f"{k}_end"] = v
+            if rel_properties:
+                params["rel_properties"] = rel_properties
+            
+            result = session.run(query, **params)
+            relationship = result.single()
+            return {"success": True, "relationship": dict(relationship["r"])}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"创建关系失败: {str(e)}")
 
 
 @app.get("/")
@@ -633,5 +767,5 @@ async def test_chroma():
 
 if __name__ == "__main__":
     import uvicorn
-    port = int(os.getenv("SERVER_PORT", 8000))
+    port = int(getenv("SERVER_PORT", 8000))
     uvicorn.run(app, host="0.0.0.0", port=port)
