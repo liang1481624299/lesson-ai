@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
-import { getSession, updateUserInfo, updatePassword } from '@/lib/session';
+import { getSession, updateUserInfo } from '@/lib/session';
 
 interface EditUserDialogProps {
   open: boolean;
