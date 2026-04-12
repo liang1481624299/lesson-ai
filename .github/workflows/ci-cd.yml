@@ -1,83 +1,95 @@
-name: CI/CD Pipeline
+name: Backend CI/CD
 
 on:
   pull_request:
-    branches: [master]
   push:
-    branches: [master]
   workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: backend-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+  IMAGE_NAME: ${{ vars.IMAGE_NAME != '' && vars.IMAGE_NAME || 'ges-backend' }}
 
 jobs:
-  # PR 时运行测试
-  test:
-    if: github.event_name == 'pull_request'
+  ci:
+    name: PR 校验
     runs-on: ubuntu-latest
-    
+
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.10
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: "3.12"
 
-      - name: Install uv
-        run: pip install uv
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.8.15"
 
-      - name: Install dependencies
-        run: uv pip install --system -r pyproject.toml
+      - name: Install runtime dependencies
+        run: uv sync --frozen --no-dev
 
-      - name: Run linting (optional)
-        run: |
-          echo "Add your linting commands here"
-          # Example: flake8 .
-          # Example: black --check .
+      - name: Lint
+        run: uvx ruff check main.py neo4j_client.py runtime_config.py user_auth.py tests
 
-      - name: Run tests
-        run: |
-          echo "Add your test commands here"
-          # Example: pytest tests/ -v
-          # If no tests exist yet, this step will pass
+      - name: Test
+        run: uv run python -m unittest discover -s tests -p "test_*.py" -v
 
-  # Push 到 master 时构建并部署 Docker 镜像
-  build-and-deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: local/backend-ci-check:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  publish:
+    name: 构建并推送镜像
+    needs: ci
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
 
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Log in to GitHub Container Registry
+      - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata
+      - name: Extract image metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=sha,prefix=
+            type=sha,prefix=sha-
             type=ref,event=branch
-            latest
+            type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v5
+      - name: Build and push image
+        uses: docker/build-push-action@v6
         with:
           context: .
           push: true
@@ -86,44 +98,91 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Deploy to server
-        uses: appleboy/scp-action@master
+  deploy:
+    name: 触发 1Panel 部署路径更新
+    needs: publish
+    if: >
+      github.event_name != 'pull_request' &&
+      github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check deploy configuration
+        id: deploy_config
+        run: |
+          if [ -z "${{ secrets.ONEPANEL_SSH_HOST }}" ] || \
+             [ -z "${{ secrets.ONEPANEL_SSH_USER }}" ] || \
+             [ -z "${{ secrets.ONEPANEL_SSH_KEY }}" ] || \
+             [ -z "${{ secrets.GHCR_PULL_USERNAME }}" ] || \
+             [ -z "${{ secrets.GHCR_PULL_TOKEN }}" ] || \
+             [ -z "${{ vars.ONEPANEL_DEPLOY_PATH }}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping backend deploy because 1Panel SSH/GHCR pull variables are not fully configured."
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload deploy artifacts to server
+        if: steps.deploy_config.outputs.ready == 'true'
+        uses: appleboy/scp-action@v0.1.7
         with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USERNAME }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
-          source: "docker-compose.yml,.env.example"
-          target: ${{ secrets.DEPLOY_PATH || '/opt/couda/backend' }}
+          host: ${{ secrets.ONEPANEL_SSH_HOST }}
+          username: ${{ secrets.ONEPANEL_SSH_USER }}
+          key: ${{ secrets.ONEPANEL_SSH_KEY }}
+          port: ${{ vars.ONEPANEL_SSH_PORT != '' && vars.ONEPANEL_SSH_PORT || '22' }}
+          source: "deploy/compose/docker-compose.prod.yml,.env.example,deploy/README.md"
+          target: ${{ vars.ONEPANEL_DEPLOY_PATH }}
           strip_components: 0
 
-      - name: Start services on server
-        uses: appleboy/ssh-action@v1
+      - name: Update stack through the 1Panel compose path
+        if: steps.deploy_config.outputs.ready == 'true'
+        uses: appleboy/ssh-action@v1.2.0
         with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USERNAME }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          port: ${{ secrets.SERVER_PORT || 22 }}
+          host: ${{ secrets.ONEPANEL_SSH_HOST }}
+          username: ${{ secrets.ONEPANEL_SSH_USER }}
+          key: ${{ secrets.ONEPANEL_SSH_KEY }}
+          port: ${{ vars.ONEPANEL_SSH_PORT != '' && vars.ONEPANEL_SSH_PORT || '22' }}
           script: |
-            cd ${{ secrets.DEPLOY_PATH || '/opt/couda/backend' }}
-            
-            # 如果 .env 不存在，从 .env.example 复制
-            if [ ! -f .env ]; then
-              cp .env.example .env
-              echo "Created .env from .env.example. Please configure it on the server."
+            set -eu
+
+            DEPLOY_PATH="${{ vars.ONEPANEL_DEPLOY_PATH }}"
+            COMPOSE_FILE="${{ vars.ONEPANEL_COMPOSE_FILE != '' && vars.ONEPANEL_COMPOSE_FILE || 'deploy/compose/docker-compose.prod.yml' }}"
+            ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '.env' }}"
+            IMAGE_REPO="${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}"
+            IMAGE_TAG="sha-${{ github.sha }}"
+
+            update_env_var() {
+              key="$1"
+              value="$2"
+              file="$3"
+              mkdir -p "$(dirname "$file")"
+              touch "$file"
+              if grep -q "^${key}=" "$file"; then
+                sed -i.bak "s|^${key}=.*|${key}=${value}|" "$file"
+              else
+                printf '%s=%s\n' "$key" "$value" >> "$file"
+              fi
+            }
+
+            cd "$DEPLOY_PATH"
+
+            if [ -n "${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}" ]; then
+              export COMPOSE_PROJECT_NAME="${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}"
             fi
-            
-            # 登录到 GitHub Container Registry
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ${{ env.REGISTRY }} -u ${{ github.actor }} --password-stdin
-            
-            # 拉取最新镜像
-            docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-            
-            # 停止并删除旧容器
-            docker compose down || docker-compose down
-            
-            # 启动新容器
-            docker compose up -d || docker-compose up -d
-            
-            # 清理旧镜像
+
+            if [ ! -f "$ENV_FILE" ]; then
+              echo "Missing runtime env file: $ENV_FILE"
+              echo "Create it from .env.example and fill real secrets before enabling deploy."
+              exit 1
+            fi
+
+            echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ${{ env.REGISTRY }} -u "${{ secrets.GHCR_PULL_USERNAME }}" --password-stdin
+
+            update_env_var "BACKEND_IMAGE" "${IMAGE_REPO}:${IMAGE_TAG}" "$ENV_FILE"
+
+            docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull backend
+            docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d backend
             docker image prune -f
