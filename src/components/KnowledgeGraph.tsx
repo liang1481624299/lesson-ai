@@ -18,6 +18,8 @@ const nodeColors: Record<string, string> = {
   skill: '#10b981',
   standard: '#8b5cf6',
   objective: '#f59e0b',
+  core: '#ec4899',
+  subject: '#6366f1',
 };
 
 const subjectColors: Record<string, string> = {
@@ -40,6 +42,8 @@ const nodeSizes: Record<string, number> = {
   skill: 18,
   standard: 20,
   objective: 24,
+  core: 28,
+  subject: 26,
 };
 
 export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
@@ -151,7 +155,12 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     node
       .append('circle')
       .attr('r', (d) => nodeSizes[d.type] || 20)
-      .attr('fill', (d) => subjectColors[d.subject] || '#64748b')
+      .attr('fill', (d) => {
+        if (d.subject && subjectColors[d.subject]) {
+          return subjectColors[d.subject];
+        }
+        return nodeColors[d.type] || '#64748b';
+      })
       .attr('stroke', (d) => nodeColors[d.type] || '#64748b')
       .attr('stroke-width', 3)
       .style('filter', 'drop-shadow(0 2px 4px rgba(0,0,0,0.15))');
@@ -183,7 +192,8 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
       .attr('text-anchor', 'middle')
       .attr('font-size', 8)
       .attr('fill', '#64748b')
-      .text((d) => d.grade);
+      .text((d) => d.grade || (d.subject || ''));
+
 
     // 点击事件
     node.on('click', (event, d) => {
@@ -289,11 +299,13 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   };
 
   const typeLabels: Record<string, string> = {
-    concept: '核心概念',
-    skill: '技能要求',
-    standard: '学业标准',
-    objective: '培养目标',
-  };
+  concept: '核心概念',
+  skill: '技能要求',
+  standard: '学业标准',
+  objective: '培养目标',
+  core: '核心主题',
+  subject: '学科领域',
+};
 
   return (
     <div ref={containerRef} className="relative w-full h-full">
