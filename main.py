@@ -1,14 +1,14 @@
 """
-FastAPI 后端服务 - 智谱清言流式接口
+FastAPI 后端服务 - 智谱清言流式接口 + 用户认证系统
 """
 import os
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Cookie
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from zhipuai import ZhipuAI
-from neo4j import GraphDatabase
 import chromadb
+from user_auth import UserAuthManager
 
 # 加载环境变量
 load_dotenv()
@@ -24,42 +24,8 @@ def get_api_key() -> str:
     return api_key
 
 
-# Neo4j 数据库连接
-class Neo4jConnection:
-    """Neo4j 数据库连接管理"""
-    _instance = None
-    
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super(Neo4jConnection, cls).__new__(cls)
-            cls._instance._initialize()
-        return cls._instance
-    
-    def _initialize(self):
-        """初始化数据库连接"""
-        uri = os.getenv("NEO4J_URI")
-        username = os.getenv("NEO4J_USERNAME")
-        password = os.getenv("NEO4J_PASSWORD")
-        
-        if not all([uri, username, password]):
-            raise ValueError("未配置 Neo4j 数据库连接信息")
-        
-        try:
-            self.driver = GraphDatabase.driver(uri, auth=(username, password))
-            # 测试连接
-            self.driver.verify_connectivity()
-            print("Neo4j 数据库连接成功")
-        except Exception as e:
-            raise ValueError(f"Neo4j 数据库连接失败: {str(e)}")
-    
-    def close(self):
-        """关闭数据库连接"""
-        if hasattr(self, 'driver'):
-            self.driver.close()
-
-
-# 创建 Neo4j 连接实例
-neo4j_conn = Neo4jConnection()
+# 创建用户认证管理器
+auth_manager = UserAuthManager("user_auth.db")
 
 
 # Chroma 数据库连接
@@ -194,106 +160,364 @@ async def health_check():
     return {"status": "healthy"}
 
 
-# Neo4j 数据库操作接口
-class CreateNodeRequest(BaseModel):
-    """创建节点请求模型"""
-    label: str
-    properties: dict
+# ==================== 用户认证 API ====================
+
+class RegisterRequest(BaseModel):
+    """用户注册请求模型"""
+    username: str
+    password: str
+    nickname: str = None
 
 
-@app.post("/api/neo4j/create-node")
-async def create_node(request: CreateNodeRequest):
+class LoginRequest(BaseModel):
+    """用户登录请求模型"""
+    username: str
+    password: str
+
+
+class UpdatePasswordRequest(BaseModel):
+    """更新密码请求模型"""
+    old_password: str
+    new_password: str
+
+
+class UpdateUserInfoRequest(BaseModel):
+    """更新用户信息请求模型"""
+    nickname: str = None
+
+
+class SetAdminRequest(BaseModel):
+    """设置管理员状态请求模型"""
+    is_admin: int
+    new_password: str
+
+
+@app.post("/api/auth/register")
+async def register(request: RegisterRequest):
     """
-    创建 Neo4j 节点
+    用户注册
     
     Args:
-        request: 创建节点请求
+        request: 注册请求（包含用户名、密码、邮箱、昵称）
     """
     try:
-        with neo4j_conn.driver.session() as session:
-            query = f"CREATE (n:{request.label}) SET n = $properties RETURN n"
-            result = session.run(query, properties=request.properties)
-            node = result.single()
-            return {"success": True, "node": dict(node["n"])}
+        result = auth_manager.register_user(
+            username=request.username,
+            password=request.password,
+            nickname=request.nickname
+        )
+        
+        if not result["success"]:
+            raise HTTPException(status_code=400, detail=result["message"])
+        
+        return {
+            "success": True,
+            "message": result["message"],
+            "user_id": result["user_id"]
+        }
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"创建节点失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"注册失败: {str(e)}")
 
 
-@app.get("/api/neo4j/get-nodes")
-async def get_nodes(label: str = None):
+@app.post("/api/auth/login")
+async def login(request: LoginRequest):
     """
-    获取 Neo4j 节点
+    用户登录
     
     Args:
-        label: 节点标签（可选）
+        request: 登录请求（包含用户名、密码）
+    
+    Returns:
+        返回 session ID 和用户信息
     """
     try:
-        with neo4j_conn.driver.session() as session:
-            if label:
-                query = f"MATCH (n:{label}) RETURN n"
-            else:
-                query = "MATCH (n) RETURN n"
-            result = session.run(query)
-            nodes = [dict(record["n"]) for record in result]
-            return {"success": True, "nodes": nodes}
+        result = auth_manager.login_user(
+            username=request.username,
+            password=request.password
+        )
+        
+        if not result["success"]:
+            raise HTTPException(status_code=401, detail=result["message"])
+        
+        return {
+            "success": True,
+            "message": result["message"],
+            "session_id": result["session_id"],
+            "user_id": result["user_id"]
+        }
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"获取节点失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"登录失败: {str(e)}")
 
 
-@app.post("/api/neo4j/create-relationship")
-async def create_relationship(
-    start_label: str,
-    start_property: dict,
-    end_label: str,
-    end_property: dict,
-    relationship_type: str,
-    rel_properties: dict = None
-):
+@app.post("/api/auth/logout")
+async def logout(session_id: str = None):
     """
-    创建 Neo4j 关系
+    用户登出
     
     Args:
-        start_label: 起始节点标签
-        start_property: 起始节点属性（用于匹配）
-        end_label: 结束节点标签
-        end_property: 结束节点属性（用于匹配）
-        relationship_type: 关系类型
-        rel_properties: 关系属性（可选）
+        session_id: session ID
     """
     try:
-        with neo4j_conn.driver.session() as session:
-            # 构建查询
-            start_match = " AND ".join([f"s.{k} = ${k}_start" for k in start_property.keys()])
-            end_match = " AND ".join([f"e.{k} = ${k}_end" for k in end_property.keys()])
-            
-            query = f"""
-            MATCH (s:{start_label}) WHERE {start_match}
-            MATCH (e:{end_label}) WHERE {end_match}
-            CREATE (s)-[r:{relationship_type}]->(e)
-            """
-            
-            if rel_properties:
-                query += " SET r = $rel_properties"
-            
-            query += " RETURN r"
-            
-            # 构建参数
-            params = {}
-            for k, v in start_property.items():
-                params[f"{k}_start"] = v
-            for k, v in end_property.items():
-                params[f"{k}_end"] = v
-            if rel_properties:
-                params["rel_properties"] = rel_properties
-            
-            result = session.run(query, **params)
-            relationship = result.single()
-            return {"success": True, "relationship": dict(relationship["r"])}
+        if not session_id:
+            raise HTTPException(status_code=400, detail="session_id 不能为空")
+        
+        result = auth_manager.logout_user(session_id)
+        
+        if not result["success"]:
+            raise HTTPException(status_code=401, detail=result["message"])
+        
+        return {"success": True, "message": result["message"]}
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"创建关系失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"登出失败: {str(e)}")
 
 
-# Chroma 数据库操作接口
+@app.get("/api/auth/validate")
+async def validate_session(session_id: str = None):
+    """
+    验证 session 是否有效
+    
+    Args:
+        session_id: session ID
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=400, detail="session_id 不能为空")
+        
+        result = auth_manager.validate_session(session_id)
+        
+        return {
+            "valid": result["valid"],
+            "user_id": result["user_id"],
+            "username": result["username"]
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"验证失败: {str(e)}")
+
+
+@app.get("/api/auth/user/{user_id}")
+async def get_user(user_id: str, session_id: str = None):
+    """
+    获取用户信息
+    
+    Args:
+        user_id: 用户 ID
+        session_id: session ID（验证）
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 只能获取自己的信息或管理员
+        if session_info["user_id"] != user_id:
+            raise HTTPException(status_code=403, detail="无权访问其他用户信息")
+        
+        result = auth_manager.get_user_info(user_id)
+        
+        if not result["success"]:
+            raise HTTPException(status_code=404, detail=result["message"])
+        
+        return {"success": True, "user": result["user"]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取用户信息失败: {str(e)}")
+
+
+@app.put("/api/auth/password")
+async def update_password(request: UpdatePasswordRequest, session_id: str = None):
+    """
+    更新密码
+    
+    Args:
+        request: 包含旧密码和新密码
+        session_id: session ID
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        result = auth_manager.update_password(
+            user_id=session_info["user_id"],
+            old_password=request.old_password,
+            new_password=request.new_password
+        )
+        
+        if not result["success"]:
+            raise HTTPException(status_code=400, detail=result["message"])
+        
+        return {"success": True, "message": result["message"]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"更新密码失败: {str(e)}")
+
+
+@app.delete("/api/auth/user")
+async def delete_user(password: str = None, session_id: str = None):
+    """
+    删除用户账户
+    
+    Args:
+        password: 密码（验证）
+        session_id: session ID
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        if not password:
+            raise HTTPException(status_code=400, detail="密码不能为空")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        result = auth_manager.delete_user(
+            user_id=session_info["user_id"],
+            password=password
+        )
+        
+        if not result["success"]:
+            raise HTTPException(status_code=400, detail=result["message"])
+        
+        return {"success": True, "message": result["message"]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"删除用户失败: {str(e)}")
+
+
+@app.put("/api/auth/user-info")
+async def update_user_info(request: UpdateUserInfoRequest, session_id: str = None):
+    """
+    更新用户信息（昵称和邮箱）
+    
+    Args:
+        request: 包含昵称和邮箱
+        session_id: session ID
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        result = auth_manager.update_user_info(
+            user_id=session_info["user_id"],
+            nickname=request.nickname,
+        )
+        
+        if not result["success"]:
+            raise HTTPException(status_code=400, detail=result["message"])
+        
+        return {"success": True, "message": result["message"]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"更新用户信息失败: {str(e)}")
+
+
+@app.post("/api/auth/admin/set-status")
+async def set_admin_status(user_id: str = None, request: SetAdminRequest = None, session_id: str = None):
+    """
+    设置用户管理员状态（仅管理员可操作）
+    
+    Args:
+        user_id: 目标用户 ID
+        request: 包含 is_admin 状态
+        session_id: session ID
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        if not user_id:
+            raise HTTPException(status_code=400, detail="user_id 不能为空")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 检查操作者是否为管理员
+        admin_info = auth_manager.get_user_info(session_info["user_id"])
+        if not admin_info["success"] or not admin_info["user"]["is_admin"]:
+            raise HTTPException(status_code=403, detail="只有管理员可以设置用户状态")
+        
+        result = auth_manager.set_admin_status(user_id, request.is_admin)
+        
+        if not result["success"]:
+            raise HTTPException(status_code=400, detail=result["message"])
+        
+        return {"success": True, "message": result["message"]}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"设置管理员状态失败: {str(e)}")
+
+
+@app.get("/api/auth/users")
+async def get_users(is_admin: int = None, session_id: str = None):
+    """
+    获取用户列表（仅管理员可访问）
+    
+    Args:
+        is_admin: 筛选条件（0=普通用户，1=管理员，None=全部）
+        session_id: session ID
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 检查操作者是否为管理员
+        admin_info = auth_manager.get_user_info(session_info["user_id"])
+        if not admin_info["success"] or not admin_info["user"]["is_admin"]:
+            raise HTTPException(status_code=403, detail="只有管理员可以查看用户列表")
+        
+        result = auth_manager.get_all_users(is_admin)
+        
+        if not result["success"]:
+            raise HTTPException(status_code=400, detail=result["message"])
+        
+        return {
+            "success": True,
+            "users": result["users"],
+            "count": result["count"]
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取用户列表失败: {str(e)}")
+
+
+# ==================== Chroma 数据库操作接口 ====================
 class ChromaAddDocumentRequest(BaseModel):
     """添加文档请求模型"""
     collection_name: str
