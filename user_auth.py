@@ -6,6 +6,7 @@
 import uuid
 import sqlite3
 from datetime import datetime, timedelta
+from pathlib import Path
 from passlib.context import CryptContext
 
 
@@ -27,8 +28,15 @@ class UserAuthManager:
             db_path: SQLite 数据库文件路径
         """
         self.db_path = db_path
+        self._ensure_db_directory()
         self.sessions = {}  # 内存中存储 session
         self._init_database()
+
+    def _ensure_db_directory(self):
+        """确保 SQLite 所在目录存在。"""
+        db_parent = Path(self.db_path).parent
+        if str(db_parent) and str(db_parent) != ".":
+            db_parent.mkdir(parents=True, exist_ok=True)
     
     def _get_connection(self):
         """获取数据库连接"""

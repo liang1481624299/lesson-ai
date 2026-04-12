@@ -4,13 +4,20 @@ import os
 os.environ['HF_ENDPOINT'] = 'https://hf-mirror.com'
 import chromadb
 import pandas as pd
+from dotenv import load_dotenv
+
+from runtime_config import ensure_directory, get_chroma_persist_dir
+
+load_dotenv()
 
 # 1. 读取 Excel 文件
 file_path = "teaching_designs.xlsx"  # 你的 Excel 文件路径
 df = pd.read_excel(file_path)
 
 # 2. 初始化 ChromaDB (持久化存储)
-client = chromadb.PersistentClient(path="./chroma_excel_db")
+persist_dir = get_chroma_persist_dir()
+ensure_directory(persist_dir)
+client = chromadb.PersistentClient(path=persist_dir)
 collection = client.get_or_create_collection(name="excel_data")
 
 # 3. 准备数据并导入

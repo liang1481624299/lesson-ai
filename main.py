@@ -9,6 +9,13 @@ from pydantic import BaseModel
 from zhipuai import ZhipuAI
 import chromadb
 from user_auth import UserAuthManager
+from neo4j_client import neo4j_conn
+from runtime_config import (
+    ensure_directory,
+    get_chroma_persist_dir,
+    get_user_auth_db_path,
+    is_chroma_persistent,
+)
 
 # 加载环境变量
 load_dotenv()
@@ -25,7 +32,7 @@ def get_api_key() -> str:
 
 
 # 创建用户认证管理器
-auth_manager = UserAuthManager("user_auth.db")
+auth_manager = UserAuthManager(get_user_auth_db_path())
 
 
 # Chroma 数据库连接
@@ -42,27 +49,19 @@ class ChromaConnection:
     def _initialize(self):
         """初始化 Chroma 客户端"""
         try:
-            # 创建 Chroma 客户端（使用内存存储）
             print("正在初始化 Chroma 客户端...")
-            # 导入必要的模块
             from chromadb.config import Settings
-            from chromadb.utils import embedding_functions
-            
-            # 创建一个简单的嵌入函数，避免下载模型
-            class SimpleEmbeddingFunction:
-                def __call__(self, texts):
-                    # 简单的嵌入函数，返回固定长度的向量
-                    return [[0.0 for _ in range(768)] for _ in texts]
-            
-            # 创建设置
-            settings = Settings(
-                anonymized_telemetry=False,
-                is_persistent=False
-            )
-            
-            # 创建客户端
+
+            if is_chroma_persistent():
+                persist_dir = get_chroma_persist_dir()
+                ensure_directory(persist_dir)
+                self.client = chromadb.PersistentClient(path=persist_dir)
+                print(f"Chroma 数据库连接成功（持久化目录: {persist_dir}）")
+                return
+
+            settings = Settings(anonymized_telemetry=False, is_persistent=False)
             self.client = chromadb.Client(settings=settings)
-            print("Chroma 数据库连接成功")
+            print("Chroma 数据库连接成功（内存模式）")
         except Exception as e:
             print(f"Chroma 数据库连接失败: {str(e)}")
             # 即使连接失败，也不阻止服务启动
@@ -158,6 +157,29 @@ async def chat(request: ChatRequest):
 async def health_check():
     """健康检查"""
     return {"status": "healthy"}
+
+
+@app.get("/api/neo4j/health")
+async def neo4j_health_check():
+    """测试 Neo4j 连通性，不影响主服务启动。"""
+    if not neo4j_conn.is_configured():
+        return {
+            "success": False,
+            "configured": False,
+            "message": "Neo4j 环境变量未完整配置",
+        }
+
+    try:
+        connection_info = neo4j_conn.verify_connectivity()
+        return {
+            "success": True,
+            "configured": True,
+            "message": "Neo4j 连接正常",
+            "connection": connection_info,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"Neo4j 连接失败: {str(e)}")
+    
 
 
 # ==================== 用户认证 API ====================

@@ -1,7 +1,12 @@
 import chromadb
+from dotenv import load_dotenv
+
+from runtime_config import get_chroma_persist_dir
+
+load_dotenv()
 
 # 1. 连接客户端 (路径要和导入时保持一致)
-client = chromadb.PersistentClient(path="./chroma_excel_db")
+client = chromadb.PersistentClient(path=get_chroma_persist_dir())
 
 # 2. 获取集合
 collection = client.get_collection("excel_data")
