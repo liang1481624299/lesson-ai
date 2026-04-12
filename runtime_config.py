@@ -12,6 +12,22 @@ def _parse_bool(value: str | None, default: bool = False) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _parse_int(value: str | None, default: int) -> int:
+    if value is None:
+        return default
+    try:
+        return int(value.strip())
+    except ValueError:
+        return default
+
+
+def get_server_port() -> int:
+    port = _parse_int(os.getenv("SERVER_PORT"), default=8000)
+    if 1 <= port <= 65535:
+        return port
+    return 8000
+
+
 def get_user_auth_db_path() -> str:
     value = os.getenv("USER_AUTH_DB_PATH")
     if value:
@@ -19,6 +35,14 @@ def get_user_auth_db_path() -> str:
     if _running_in_container():
         return "/data/user_auth.db"
     return "user_auth.db"
+
+
+def get_session_ttl_hours() -> int:
+    return max(1, _parse_int(os.getenv("SESSION_TTL_HOURS"), default=168))
+
+
+def is_neo4j_required() -> bool:
+    return _parse_bool(os.getenv("NEO4J_REQUIRED"), default=False)
 
 
 def is_chroma_persistent() -> bool:

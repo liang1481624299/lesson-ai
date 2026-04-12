@@ -3,11 +3,14 @@
 使用 SQLite 存储用户数据，passlib + argon2 加密密码
 """
 
-import uuid
 import sqlite3
+import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
+
 from passlib.context import CryptContext
+
+from runtime_config import get_session_ttl_hours
 
 
 # 密码加密上下文（使用 argon2）
@@ -20,7 +23,7 @@ pwd_context = CryptContext(
 class UserAuthManager:
     """用户认证管理器"""
     
-    def __init__(self, db_path: str = "user_auth.db"):
+    def __init__(self, db_path: str = "user_auth.db", session_ttl_hours: int | None = None):
         """
         初始化认证管理器
         
@@ -28,8 +31,9 @@ class UserAuthManager:
             db_path: SQLite 数据库文件路径
         """
         self.db_path = db_path
+        ttl_hours = session_ttl_hours if session_ttl_hours is not None else get_session_ttl_hours()
+        self.session_ttl = timedelta(hours=max(1, ttl_hours))
         self._ensure_db_directory()
-        self.sessions = {}  # 内存中存储 session
         self._init_database()
 
     def _ensure_db_directory(self):
@@ -42,10 +46,19 @@ class UserAuthManager:
         """获取数据库连接"""
         conn = sqlite3.connect(self.db_path, timeout=10.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row  # 使得可以像字典一样访问行数据
+        conn.execute("PRAGMA foreign_keys = ON")
         return conn
+
+    def _cleanup_expired_sessions(self, cursor) -> None:
+        """清理已过期 session。"""
+        cursor.execute(
+            "DELETE FROM sessions WHERE expires_at <= ?",
+            (datetime.now().isoformat(),),
+        )
     
     def _init_database(self):
         """初始化数据库"""
+        conn = None
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
@@ -61,6 +74,18 @@ class UserAuthManager:
                     is_admin INTEGER DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                )
+            ''')
+
+            # 创建 session 表，确保容器重启后登录状态仍可恢复
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS sessions (
+                    session_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    username TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    FOREIGN KEY(user_id) REFERENCES users(user_id) ON DELETE CASCADE
                 )
             ''')
             
@@ -87,6 +112,14 @@ class UserAuthManager:
             cursor.execute('''
                 CREATE INDEX IF NOT EXISTS idx_is_admin ON users(is_admin)
             ''')
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)
+            ''')
+            cursor.execute('''
+                CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at)
+            ''')
+
+            self._cleanup_expired_sessions(cursor)
             
             # 检查是否已有用户，如果没有则创建默认管理员账号
             cursor.execute("SELECT COUNT(*) as count FROM users")
@@ -113,11 +146,15 @@ class UserAuthManager:
                 print(f"  ⚠️  请在首次登录后立即修改默认密码！")
             
             conn.commit()
-            conn.close()
             print(f"✓ SQLite 数据库初始化完成: {self.db_path}")
         except Exception as e:
+            if conn:
+                conn.rollback()
             print(f"✗ 数据库初始化失败: {str(e)}")
             raise
+        finally:
+            if conn:
+                conn.close()
     
     def hash_password(self, password: str) -> str:
         """
@@ -190,6 +227,7 @@ class UserAuthManager:
             cursor.execute("SELECT user_id FROM users WHERE username = ?", (username,))
             if cursor.fetchone():
                 conn.close()
+                conn = None
                 return {
                     "success": False,
                     "message": "用户名已存在"
@@ -202,6 +240,7 @@ class UserAuthManager:
             
             conn.commit()
             conn.close()
+            conn = None
             
             print(f"用户 {username} 注册成功")
             return {
@@ -212,6 +251,7 @@ class UserAuthManager:
         except sqlite3.IntegrityError as e:
             if conn:
                 conn.close()
+                conn = None
             if "username" in str(e):
                 return {
                     "success": False,
@@ -224,11 +264,15 @@ class UserAuthManager:
         except Exception as e:
             if conn:
                 conn.close()
+                conn = None
             print(f"用户注册失败: {str(e)}")
             return {
                 "success": False,
                 "message": f"注册失败: {str(e)}"
             }
+        finally:
+            if conn:
+                conn.close()
     
     def login_user(self, username: str, password: str) -> dict:
         """
@@ -245,12 +289,11 @@ class UserAuthManager:
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
+            self._cleanup_expired_sessions(cursor)
             
             # 查询用户
             cursor.execute("SELECT user_id, password FROM users WHERE username = ?", (username,))
             user_record = cursor.fetchone()
-            conn.close()
-            conn = None
             
             if not user_record:
                 return {
@@ -270,12 +313,22 @@ class UserAuthManager:
             
             # 创建 session
             session_id = str(uuid.uuid4())
-            self.sessions[session_id] = {
-                "user_id": user_id,
-                "username": username,
-                "created_at": datetime.now(),
-                "expires_at": datetime.now() + timedelta(days=7)  # 7 天后过期
-            }
+            created_at = datetime.now()
+            expires_at = created_at + self.session_ttl
+            cursor.execute(
+                '''
+                INSERT INTO sessions (session_id, user_id, username, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?)
+                ''',
+                (
+                    session_id,
+                    user_id,
+                    username,
+                    created_at.isoformat(),
+                    expires_at.isoformat(),
+                ),
+            )
+            conn.commit()
             
             print(f"用户 {username} 登录成功，session_id: {session_id}")
             return {
@@ -285,13 +338,14 @@ class UserAuthManager:
                 "user_id": user_id
             }
         except Exception as e:
-            if conn:
-                conn.close()
             print(f"用户登录失败: {str(e)}")
             return {
                 "success": False,
                 "message": f"登录失败: {str(e)}"
             }
+        finally:
+            if conn:
+                conn.close()
     
     def validate_session(self, session_id: str) -> dict:
         """
@@ -303,18 +357,33 @@ class UserAuthManager:
         Returns:
             验证结果 {"valid": bool, "user_id": str or None, "username": str or None}
         """
-        if session_id not in self.sessions:
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            self._cleanup_expired_sessions(cursor)
+            cursor.execute(
+                '''
+                SELECT user_id, username
+                FROM sessions
+                WHERE session_id = ?
+                ''',
+                (session_id,),
+            )
+            session_data = cursor.fetchone()
+            conn.commit()
+        except Exception as e:
+            print(f"session 验证失败: {str(e)}")
             return {
                 "valid": False,
                 "user_id": None,
                 "username": None
             }
-        
-        session_data = self.sessions[session_id]
-        
-        # 检查是否过期
-        if datetime.now() > session_data["expires_at"]:
-            del self.sessions[session_id]
+        finally:
+            if conn:
+                conn.close()
+
+        if not session_data:
             return {
                 "valid": False,
                 "user_id": None,
@@ -337,19 +406,82 @@ class UserAuthManager:
         Returns:
             登出结果 {"success": bool, "message": str}
         """
-        if session_id in self.sessions:
-            username = self.sessions[session_id]["username"]
-            del self.sessions[session_id]
+        conn = None
+        try:
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute("SELECT username FROM sessions WHERE session_id = ?", (session_id,))
+            session_record = cursor.fetchone()
+
+            if not session_record:
+                return {
+                    "success": False,
+                    "message": "session 不存在"
+                }
+
+            cursor.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
+            conn.commit()
+
+            username = session_record["username"]
             print(f"用户 {username} 登出成功")
             return {
                 "success": True,
                 "message": "登出成功"
             }
-        
-        return {
-            "success": False,
-            "message": "session 不存在"
-        }
+        except Exception as e:
+            return {
+                "success": False,
+                "message": f"登出失败: {str(e)}"
+            }
+        finally:
+            if conn:
+                conn.close()
+
+    def get_storage_health(self) -> dict:
+        """检查 SQLite 文件与 session 表是否可用。"""
+        conn = None
+        db_directory = Path(self.db_path).parent
+        if str(db_directory) in {"", "."}:
+            db_directory = Path(".")
+
+        probe_path = db_directory / ".write_probe"
+        try:
+            self._ensure_db_directory()
+            with probe_path.open("w", encoding="utf-8") as probe_file:
+                probe_file.write("ok")
+            probe_path.unlink(missing_ok=True)
+
+            conn = self._get_connection()
+            cursor = conn.cursor()
+            cursor.execute(
+                '''
+                SELECT name
+                FROM sqlite_master
+                WHERE type = 'table' AND name IN ('users', 'sessions')
+                ORDER BY name
+                '''
+            )
+            tables = [row[0] for row in cursor.fetchall()]
+            cursor.execute("SELECT 1")
+
+            return {
+                "ok": True,
+                "db_path": self.db_path,
+                "directory": str(db_directory),
+                "tables": tables,
+                "session_ttl_hours": int(self.session_ttl.total_seconds() // 3600),
+            }
+        except Exception as e:
+            return {
+                "ok": False,
+                "db_path": self.db_path,
+                "directory": str(db_directory),
+                "error": str(e),
+            }
+        finally:
+            probe_path.unlink(missing_ok=True)
+            if conn:
+                conn.close()
     
     def get_user_info(self, user_id: str) -> dict:
         """
@@ -653,18 +785,11 @@ class UserAuthManager:
                 }
             
             # 删除用户
+            cursor.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
             cursor.execute("DELETE FROM users WHERE user_id = ?", (user_id,))
             conn.commit()
             conn.close()
-            
-            # 删除相关的 session
-            session_ids_to_delete = [
-                sid for sid, sdata in self.sessions.items()
-                if sdata["user_id"] == user_id
-            ]
-            for sid in session_ids_to_delete:
-                del self.sessions[sid]
-            
+
             print(f"用户 {username} 已删除")
             return {
                 "success": True,

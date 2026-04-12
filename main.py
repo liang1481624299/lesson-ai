@@ -3,8 +3,8 @@ FastAPI 后端服务 - 智谱清言流式接口 + 用户认证系统
 """
 import os
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Cookie
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from zhipuai import ZhipuAI
 import chromadb
@@ -13,8 +13,11 @@ from neo4j_client import neo4j_conn
 from runtime_config import (
     ensure_directory,
     get_chroma_persist_dir,
+    get_server_port,
+    get_session_ttl_hours,
     get_user_auth_db_path,
     is_chroma_persistent,
+    is_neo4j_required,
 )
 
 # 加载环境变量
@@ -87,6 +90,94 @@ class ChromaConnection:
 chroma_conn = ChromaConnection()
 
 
+def _required_env_status() -> dict:
+    missing = []
+    if not os.getenv("ZHIPUAI_API_KEY"):
+        missing.append("ZHIPUAI_API_KEY")
+
+    return {
+        "ok": not missing,
+        "required": ["ZHIPUAI_API_KEY"],
+        "missing": missing,
+    }
+
+
+def _neo4j_readiness_status() -> dict:
+    required = is_neo4j_required()
+    configured = neo4j_conn.is_configured()
+
+    if not configured:
+        return {
+            "ok": not required,
+            "required": required,
+            "configured": False,
+            "blocking": required,
+            "message": "Neo4j 环境变量未完整配置",
+        }
+
+    try:
+        connection = neo4j_conn.verify_connectivity()
+        return {
+            "ok": True,
+            "required": required,
+            "configured": True,
+            "blocking": required,
+            "connection": connection,
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "required": required,
+            "configured": True,
+            "blocking": required,
+            "message": f"Neo4j 连接失败: {str(e)}",
+        }
+
+
+def _chroma_readiness_status() -> dict:
+    persistent = is_chroma_persistent()
+    mode = "persistent" if persistent else "memory"
+    client_ready = chroma_conn.client is not None
+
+    return {
+        "ok": client_ready,
+        "mode": mode,
+        "blocking": persistent,
+        "message": "Chroma 客户端已初始化" if client_ready else "Chroma 客户端未初始化",
+    }
+
+
+def _build_readiness_payload() -> tuple[bool, dict]:
+    env_status = _required_env_status()
+    sqlite_status = auth_manager.get_storage_health()
+    neo4j_status = _neo4j_readiness_status()
+    chroma_status = _chroma_readiness_status()
+
+    ready = (
+        env_status["ok"]
+        and sqlite_status["ok"]
+        and (neo4j_status["ok"] or not neo4j_status["blocking"])
+        and (chroma_status["ok"] or not chroma_status["blocking"])
+    )
+
+    payload = {
+        "status": "ready" if ready else "not_ready",
+        "checks": {
+            "required_env": env_status,
+            "sqlite": sqlite_status,
+            "neo4j": neo4j_status,
+            "chroma": chroma_status,
+        },
+        "config": {
+            "server_port": get_server_port(),
+            "session_ttl_hours": get_session_ttl_hours(),
+            "neo4j_required": is_neo4j_required(),
+            "chroma_persistent": is_chroma_persistent(),
+        },
+    }
+    return ready, payload
+
+
 class ChatRequest(BaseModel):
     """聊天请求模型"""
     message: str
@@ -157,6 +248,15 @@ async def chat(request: ChatRequest):
 async def health_check():
     """健康检查"""
     return {"status": "healthy"}
+
+
+@app.get("/ready")
+async def readiness_check():
+    """就绪检查。"""
+    ready, payload = _build_readiness_payload()
+    if ready:
+        return payload
+    return JSONResponse(status_code=503, content=payload)
 
 
 @app.get("/api/neo4j/health")
@@ -655,5 +755,5 @@ async def test_chroma():
 
 if __name__ == "__main__":
     import uvicorn
-    port = int(os.getenv("SERVER_PORT", 8000))
+    port = get_server_port()
     uvicorn.run(app, host="0.0.0.0", port=port)
