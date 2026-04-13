@@ -747,7 +747,7 @@ async def test_chroma():
     """
     try:
         # 测试创建集合
-        collection = chroma_conn.get_or_create_collection("test_collection")
+        chroma_conn.get_or_create_collection("test_collection")
         return {"success": True, "message": "Chroma 数据库连接正常"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Chroma 测试失败: {str(e)}")
