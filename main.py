@@ -43,7 +43,7 @@ class ChromaConnection:
     def _initialize(self):
         """初始化 Chroma 客户端"""
         try:
-            # 创建 Chroma 客户端（使用内存存储）
+            # 创建 Chroma 客户端（使用持久化存储）
             # 导入必要的模块
             from chromadb.config import Settings
             from chromadb.utils import embedding_functions
@@ -57,12 +57,14 @@ class ChromaConnection:
             # 创建设置
             settings = Settings(
                 anonymized_telemetry=False,
-                is_persistent=False
+                is_persistent=True,
+                persist_directory="./chroma_excel_db"
             )
             
             # 创建客户端
+            from chromadb import Client
             self.client = Client(settings=settings)
-            print("Chroma 数据库连接成功")
+            print("Chroma 数据库连接成功（使用持久化存储）")
         except Exception as e:
             print(f"Chroma 数据库连接失败: {str(e)}")
             # 即使连接失败，也不阻止服务启动
