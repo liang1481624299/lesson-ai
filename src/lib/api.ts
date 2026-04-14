@@ -63,7 +63,7 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
       messageCount: messages.length,
       firstMessagePreview: messages[0]?.content?.substring(0, 100) + '...'
     });
-    
+
     const response = await fetch(API_URL, {
       method: 'POST',
       headers: {
@@ -74,7 +74,7 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
     });
 
     console.log('API响应状态:', response.status, response.statusText);
-    
+
     if (!response.ok) {
       // 尝试获取错误详情
       try {
@@ -92,14 +92,14 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
       completionTokens: data.usage?.completion_tokens,
       totalTokens: data.usage?.total_tokens
     });
-    
+
     let content = data.choices[0]?.message?.content || '';
     console.log('原始响应内容:', content.substring(0, 200) + '...');
-    
+
     // 提取Markdown代码块中的内容
     content = extractCodeBlock(content);
     console.log('处理后响应内容:', content.substring(0, 200) + '...');
-    
+
     return content;
   } catch (error) {
     console.error('大模型API调用失败:', error);
@@ -197,7 +197,7 @@ const agentPrompts = {
 上下文：${context}
 用户消息：${userMessage}
 
-请直接输出回复内容，不需要JSON格式。`
+请用一句话简短回答，纯文本格式，口语化，越短越好`
 };
 
 export const getAgentPrompt = (agentId: string, topic: string, context?: any, userMessage?: string) => {

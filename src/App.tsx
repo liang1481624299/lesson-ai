@@ -103,7 +103,7 @@ function App() {
   const handleEditUser = (updatedUser: User, password: string) => {
     // 更新本地用户状态
     setUser(updatedUser);
-    
+
     // 记录用户编辑（用于审计或其他目的）
     if (password) {
       console.log('密码已在后端修改');
@@ -206,7 +206,7 @@ function App() {
         <div className="p-4 border-t border-slate-700">
           {!sidebarCollapsed ? (
             <div className="space-y-3">
-              <div 
+              <div
                 className="flex items-center gap-3 px-2 py-2 rounded-full hover:bg-slate-800 cursor-pointer transition-colors"
                 onClick={() => setEditDialogOpen(true)}
               >
@@ -309,7 +309,7 @@ function App() {
       <div className="hidden md:flex">
         {renderSidebar()}
       </div>
-      
+
       {/* 移动端侧边栏 */}
       <div className="md:hidden">
         {mobileMenuOpen && (
@@ -319,7 +319,7 @@ function App() {
           {renderSidebar()}
         </div>
       </div>
-      
+
       <div className="flex-1 flex flex-col h-screen overflow-hidden">
         {/* 移动端顶部导航栏 */}
         <header className="md:hidden bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between">
@@ -335,10 +335,10 @@ function App() {
             <h1 className="text-lg font-bold text-slate-800">跨学科备课系统</h1>
           </div>
         </header>
-        
+
         {renderMainContent()}
       </div>
-      
+
       <EditUserDialog
         open={editDialogOpen}
         user={user}
