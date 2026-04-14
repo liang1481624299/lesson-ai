@@ -236,7 +236,7 @@ class Neo4jConnection:
 
 
 # 创建 Neo4j 连接实例
-neo4j_conn = Neo4jConnection()
+Neo4jConnection()
 
 
 class ChatRequest(BaseModel):
