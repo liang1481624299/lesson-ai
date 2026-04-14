@@ -148,7 +148,17 @@ function App() {
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            onClick={() => {
+              // 检查是否在移动端
+              const isMobile = window.innerWidth < 768;
+              if (isMobile) {
+                // 在移动端，关闭侧边栏
+                setMobileMenuOpen(false);
+              } else {
+                // 在桌面端，切换折叠状态
+                setSidebarCollapsed(!sidebarCollapsed);
+              }
+            }}
             className="text-slate-400 hover:text-white hover:bg-slate-800"
           >
             {sidebarCollapsed ? <Menu className="w-4 h-4" /> : <X className="w-4 h-4" />}
@@ -164,7 +174,18 @@ function App() {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveSection(item.id)}
+                  onClick={() => {
+                    setActiveSection(item.id);
+                    // 检查是否在移动端
+                    const isMobile = window.innerWidth < 768;
+                    if (isMobile) {
+                      // 在移动端，关闭侧边栏
+                      setMobileMenuOpen(false);
+                    } else {
+                      // 在桌面端，折叠侧边栏
+                      setSidebarCollapsed(true);
+                    }
+                  }}
                   className={`w-full flex items-center gap-3 px-3 py-3 rounded-lg transition-all whitespace-nowrap ${isActive
                       ? 'bg-blue-600 text-white'
                       : 'text-slate-400 hover:bg-slate-800 hover:text-white'
@@ -279,10 +300,45 @@ function App() {
     );
   };
 
+  // 移动端菜单状态
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
   return (
-    <div className="flex h-screen">
-      {renderSidebar()}
-      {renderMainContent()}
+    <div className="flex h-screen bg-slate-50">
+      {/* 桌面端侧边栏 */}
+      <div className="hidden md:flex">
+        {renderSidebar()}
+      </div>
+      
+      {/* 移动端侧边栏 */}
+      <div className="md:hidden">
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 bg-black/50" onClick={() => setMobileMenuOpen(false)} />
+        )}
+        <div className={`fixed inset-y-0 left-0 z-50 w-64 bg-slate-900 text-white transition-transform duration-300 transform ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+          {renderSidebar()}
+        </div>
+      </div>
+      
+      <div className="flex-1 flex flex-col h-screen overflow-hidden">
+        {/* 移动端顶部导航栏 */}
+        <header className="md:hidden bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setMobileMenuOpen(true)}
+              className="text-slate-700"
+            >
+              <Menu className="w-5 h-5" />
+            </Button>
+            <h1 className="text-lg font-bold text-slate-800">跨学科备课系统</h1>
+          </div>
+        </header>
+        
+        {renderMainContent()}
+      </div>
+      
       <EditUserDialog
         open={editDialogOpen}
         user={user}

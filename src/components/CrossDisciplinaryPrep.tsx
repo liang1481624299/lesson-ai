@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import type { PrepStep, KnowledgeGraph, TeachingDesign, AgentMessage } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -52,6 +52,25 @@ export const CrossDisciplinaryPrep: React.FC = () => {
   const [collaboratorInput, setCollaboratorInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [finalDesign, setFinalDesign] = useState<TeachingDesign | null>(null);
+  const [isMobile, setIsMobile] = useState(false);
+
+  // 检测屏幕尺寸
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobile(window.innerWidth < 768);
+    };
+
+    // 初始检测
+    handleResize();
+
+    // 监听窗口大小变化
+    window.addEventListener('resize', handleResize);
+
+    // 清理事件监听器
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
 
   // 处理开始备课
   const handleStart = () => {
@@ -84,7 +103,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
       let prompt = '';
       switch (agentId) {
         case 'navigator':
-          prompt = `你是智识导航员，负责科研转化与知识解构。请基于以下备课主题生成：\n\n主题：${topic}\n\n请输出以下内容，格式为JSON：\n{\n  "drivingQuestion": "驱动性问题",\n  "gradeSuggestions": {\n    "小学": "小学学段建议",\n    "初中": "初中学段建议",\n    "高中": "高中学段建议"\n  },\n  "keyConcepts": ["关键概念1", "关键概念2"],\n  "subjectConnections": [\n    { "subject": "学科名称", "concepts": ["概念1", "概念2"] }\n  ],\n  "knowledgeGraph": {\n    "nodes": [\n      { "id": "节点ID", "label": "节点名称", "type": "类型" }\n    ],\n    "links": [\n      { "source": "源节点ID", "target": "目标节点ID" }\n    ]\n  }\n}`;
+          prompt = `你是智识导航员，负责科研转化与知识解构。请基于以下备课主题生成：\n\n主题：${topic}\n\n**学科限制：**\n- 小学阶段只能出现以下学科：语文、数学、语文·书法练习指导、英语、道德与法治、艺术·音乐、艺术·美术、体育与健康、艺术·舞蹈/影视/戏剧、科学、劳动与技术\n- 初中阶段只能出现以下学科：语文、数学、体育与健康、艺术·美术、化学、生物、历史、地理、艺术·音乐、英语、道德与法治、物理、劳动与技术、信息技术、艺术·舞蹈/影视/戏剧\n- 高中阶段只能出现以下学科：语文、音乐、数学、美术、英语、思想政治、艺术、物理、化学、生物学、历史、地理、体育与健康、信息技术、通用技术\n\n请输出以下内容，格式为JSON：\n{\n  "drivingQuestion": "驱动性问题",\n  "gradeSuggestions": {\n    "小学": "小学学段建议",\n    "初中": "初中学段建议",\n    "高中": "高中学段建议"\n  },\n  "keyConcepts": ["关键概念1", "关键概念2"],\n  "subjectConnections": [\n    { "subject": "学科名称", "concepts": ["概念1", "概念2"] }\n  ],\n  "knowledgeGraph": {\n    "nodes": [\n      { "id": "节点ID", "label": "节点名称", "type": "类型" }\n    ],\n    "links": [\n      { "source": "源节点ID", "target": "目标节点ID" }\n    ]\n  }\n}`;
           break;
         case 'designer':
           const navigatorOutput = agentOutputs.navigator;
@@ -149,32 +168,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
         case 'navigator':
           output = {
             drivingQuestion: '如何设计一辆既节能又高效的新能源汽车？',
-            knowledgeGraph: {
-              nodes: [
-                { id: 'car', label: '汽车', type: 'core' },
-                { id: 'energy', label: '能量', type: 'concept' },
-                { id: 'motion', label: '运动', type: 'concept' },
-                { id: 'design', label: '设计', type: 'skill' },
-                { id: 'data', label: '数据', type: 'skill' },
-                { id: 'physics', label: '物理', type: 'subject' },
-                { id: 'math', label: '数学', type: 'subject' },
-                { id: 'it', label: '信息技术', type: 'subject' },
-                { id: 'tech', label: '通用技术', type: 'subject' }
-              ],
-              links: [
-                { source: 'car', target: 'energy' },
-                { source: 'car', target: 'motion' },
-                { source: 'car', target: 'design' },
-                { source: 'car', target: 'data' },
-                { source: 'energy', target: 'physics' },
-                { source: 'motion', target: 'physics' },
-                { source: 'motion', target: 'math' },
-                { source: 'design', target: 'it' },
-                { source: 'design', target: 'tech' },
-                { source: 'data', target: 'math' },
-                { source: 'data', target: 'it' }
-              ]
-            } as KnowledgeGraph,
+            knowledgeGraph: mockCarKnowledgeGraph,
             gradeSuggestions: {
               '小学': '通过简单模型了解汽车基本构造，培养科学兴趣',
               '初中': '探究汽车运动原理，理解能量转化，学习基础编程',
@@ -431,16 +425,16 @@ export const CrossDisciplinaryPrep: React.FC = () => {
     ];
 
     return (
-      <div className="flex items-center justify-between bg-slate-50 p-4 rounded-lg mb-6 overflow-x-auto">
+      <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-4 bg-slate-50 p-4 rounded-lg mb-6">
         {steps.map((step, index) => {
           const Icon = step.icon;
           const isActive = currentStep === step.id;
           const isCompleted = steps.findIndex(s => s.id === currentStep) > index;
           
           return (
-            <div key={step.id} className="flex items-center">
+            <React.Fragment key={step.id}>
               <div 
-                className={`flex flex-col items-center gap-2 min-w-[80px] ${
+                className={`flex flex-col items-center gap-2 px-2 py-1 ${
                   isActive ? 'text-blue-600' : isCompleted ? 'text-green-600' : 'text-slate-400'
                 }`}
               >
@@ -453,11 +447,11 @@ export const CrossDisciplinaryPrep: React.FC = () => {
                 <span className="text-xs font-medium whitespace-nowrap">{step.name}</span>
               </div>
               {index < steps.length - 1 && (
-                <ArrowRight className={`w-4 h-4 mx-2 shrink-0 ${
+                <ArrowRight className={`w-4 h-4 shrink-0 ${
                   isCompleted ? 'text-green-500' : 'text-slate-300'
                 }`} />
               )}
-            </div>
+            </React.Fragment>
           );
         })}
       </div>
@@ -534,7 +528,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
             {/* 学段建议 */}
             <div>
               <h4 className="font-medium mb-2">学段梯度建议</h4>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 {Object.entries(output.gradeSuggestions).map(([grade, suggestion]) => (
                   <Card key={grade}>
                     <CardHeader className="pb-2">
@@ -551,17 +545,19 @@ export const CrossDisciplinaryPrep: React.FC = () => {
             {/* 知识图谱 */}
             <div>
               <h4 className="font-medium mb-2">跨学科知识图谱</h4>
-              <KnowledgeGraphComponent 
-                data={output.knowledgeGraph} 
-                width={760} 
-                height={400}
-              />
+              <div className="w-full overflow-auto">
+                <KnowledgeGraphComponent 
+                  data={output.knowledgeGraph} 
+                  width={isMobile ? window.innerWidth - 48 : Math.min(window.innerWidth - 96, 760)} 
+                  height={isMobile ? 300 : 400}
+                />
+              </div>
             </div>
 
             {/* 学科关联 */}
             <div>
               <h4 className="font-medium mb-2">学科概念关联</h4>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-2 gap-3">
                 {output.subjectConnections.map((conn: any) => (
                   <Card key={conn.subject}>
                     <CardHeader className="pb-2">
@@ -926,7 +922,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
                       <CardTitle className="text-base">{rubric.dimensionId}</CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <div className="grid grid-cols-4 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2">
                         {rubric.levels.map((level: any) => (
                           <div key={level.level} className="border rounded-lg p-2">
                             <Badge className="mb-2">{level.level}</Badge>

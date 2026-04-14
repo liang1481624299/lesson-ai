@@ -166,7 +166,7 @@ export const CaseShowcase: React.FC = () => {
   const renderCaseList = () => (
     <div className="space-y-4">
       {/* 搜索和筛选 */}
-      <div className="flex gap-3">
+      <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <Input
@@ -178,7 +178,7 @@ export const CaseShowcase: React.FC = () => {
         </div>
         <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
           <DialogTrigger asChild>
-            <Button>
+            <Button className="w-full sm:w-auto">
               <Plus className="w-4 h-4 mr-2" />
               添加案例
             </Button>
@@ -196,7 +196,7 @@ export const CaseShowcase: React.FC = () => {
                   placeholder="请输入案例标题"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-sm font-medium">主题</label>
                   <select
@@ -334,19 +334,19 @@ export const CaseShowcase: React.FC = () => {
     if (isEditing && editedCase) {
       return (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold">编辑案例</h2>
-            <div className="flex gap-2">
-              <Button variant="outline" onClick={() => setIsEditing(false)}>
-                <X className="w-4 h-4 mr-2" />
-                取消
-              </Button>
-              <Button onClick={handleSaveEdit}>
-                <Save className="w-4 h-4 mr-2" />
-                保存
-              </Button>
-            </div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <h2 className="text-xl font-bold">编辑案例</h2>
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+            <Button variant="outline" onClick={() => setIsEditing(false)} className="w-full sm:w-auto">
+              <X className="w-4 h-4 mr-2" />
+              取消
+            </Button>
+            <Button onClick={handleSaveEdit} className="w-full sm:w-auto">
+              <Save className="w-4 h-4 mr-2" />
+              保存
+            </Button>
           </div>
+        </div>
 
           <Card>
             <CardContent className="p-4 space-y-4">
@@ -410,16 +410,16 @@ export const CaseShowcase: React.FC = () => {
     return (
       <div className="space-y-4">
         {/* 头部 */}
-        <div className="flex items-start justify-between">
-          <div>
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="flex-1">
             <div className="flex items-center gap-2 mb-2">
               <Badge style={{ backgroundColor: theme?.color }} className="text-white">
                 {theme?.name}
               </Badge>
               <Badge variant="outline">{selectedCase.grade}</Badge>
             </div>
-            <h2 className="text-2xl font-bold">{selectedCase.title}</h2>
-            <div className="flex items-center gap-4 mt-2 text-sm text-slate-500">
+            <h2 className="text-xl sm:text-2xl font-bold">{selectedCase.title}</h2>
+            <div className="flex flex-wrap items-center gap-4 mt-2 text-sm text-slate-500">
               <span className="flex items-center gap-1">
                 <User className="w-4 h-4" />
                 {selectedCase.author}
@@ -430,12 +430,12 @@ export const CaseShowcase: React.FC = () => {
               </span>
             </div>
           </div>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => setIsEditing(true)}>
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+            <Button variant="outline" onClick={() => setIsEditing(true)} className="w-full sm:w-auto">
               <Edit2 className="w-4 h-4 mr-2" />
               编辑
             </Button>
-            <Button variant="destructive" onClick={() => handleDeleteCase(selectedCase.id)}>
+            <Button variant="destructive" onClick={() => handleDeleteCase(selectedCase.id)} className="w-full sm:w-auto">
               <Trash2 className="w-4 h-4 mr-2" />
               删除
             </Button>
@@ -542,14 +542,14 @@ export const CaseShowcase: React.FC = () => {
                     </CardContent>
                   </Card>
                 ))}
-                <div className="flex gap-2">
+                <div className="flex flex-col gap-2">
                   <Textarea
                     placeholder="发表您的评论或建议..."
                     value={newComment}
                     onChange={(e) => setNewComment(e.target.value)}
                     rows={2}
                   />
-                  <Button onClick={handleAddComment} className="shrink-0">
+                  <Button onClick={handleAddComment} className="w-full">
                     <MessageCircle className="w-4 h-4 mr-2" />
                     评论
                   </Button>
