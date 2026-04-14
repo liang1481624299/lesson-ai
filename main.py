@@ -59,7 +59,6 @@ class ChromaConnection:
             # 创建 Chroma 客户端（使用持久化存储）
             # 导入必要的模块
             from chromadb.config import Settings
-            from chromadb.utils import embedding_functions
             
             # 创建一个简单的嵌入函数，避免下载模型
             class SimpleEmbeddingFunction:
@@ -905,7 +904,7 @@ async def test_chroma():
     """
     try:
         # 测试创建集合
-        collection = chroma_conn.get_or_create_collection("test_collection")
+        chroma_conn.get_or_create_collection("test_collection")
         return {"success": True, "message": "Chroma 数据库连接正常"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Chroma 测试失败: {str(e)}")

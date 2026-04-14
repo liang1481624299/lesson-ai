@@ -139,11 +139,11 @@ class UserAuthManager:
                     VALUES (?, ?, ?, ?, ?, ?, ?)
                 ''', (admin_user_id, admin_username, admin_nickname, admin_hashed_pwd, 1, now, now))
                 
-                print(f"✓ 默认管理员账号已创建")
+                print("✓ 默认管理员账号已创建")
                 print(f"  用户名: {admin_username}")
                 print(f"  昵称: {admin_nickname}")
                 print(f"  密码: {admin_password}")
-                print(f"  ⚠️  请在首次登录后立即修改默认密码！")
+                print("  ⚠️  请在首次登录后立即修改默认密码！")
             
             conn.commit()
             print(f"✓ SQLite 数据库初始化完成: {self.db_path}")
