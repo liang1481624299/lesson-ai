@@ -83,21 +83,25 @@ export const CrossDisciplinaryPrep: React.FC = () => {
       // 根据智能体类型构建请求消息
       let prompt = '';
       switch (agentId) {
-        case 'navigator':
+        case 'navigator': {
           prompt = `你是智识导航员，负责科研转化与知识解构。请基于以下备课主题生成：\n\n主题：${topic}\n\n请输出以下内容，格式为JSON：\n{\n  "drivingQuestion": "驱动性问题",\n  "gradeSuggestions": {\n    "小学": "小学学段建议",\n    "初中": "初中学段建议",\n    "高中": "高中学段建议"\n  },\n  "keyConcepts": ["关键概念1", "关键概念2"],\n  "subjectConnections": [\n    { "subject": "学科名称", "concepts": ["概念1", "概念2"] }\n  ],\n  "knowledgeGraph": {\n    "nodes": [\n      { "id": "节点ID", "label": "节点名称", "type": "类型" }\n    ],\n    "links": [\n      { "source": "源节点ID", "target": "目标节点ID" }\n    ]\n  }\n}`;
           break;
-        case 'designer':
+        }
+        case 'designer': {
           const navigatorOutput = agentOutputs.navigator;
           prompt = `你是课程设计师，负责项目式学习架构。请基于以下信息设计教学方案：\n\n主题：${topic}\n驱动性问题：${navigatorOutput?.drivingQuestion || ''}\n关键概念：${navigatorOutput?.keyConcepts?.join(', ') || ''}\n学科关联：${JSON.stringify(navigatorOutput?.subjectConnections || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "objectives": [\n    { "id": "目标ID", "subject": "学科", "grade": "学段", "content": "目标内容", "dimension": "维度" }\n  ],\n  "activitySequence": [\n    { "phase": "阶段", "name": "活动名称", "duration": 时长, "objectives": ["目标ID"], "resources": ["资源"] }\n  ],\n  "resources": [\n    { "id": "资源ID", "name": "资源名称", "type": "类型", "source": "来源", "description": "描述" }\n  ]\n}`;
           break;
-        case 'collaborator':
+        }
+        case 'collaborator': {
           const designerOutput = agentOutputs.designer;
           prompt = `你是协作导师，负责反思性实践引导。请基于以下教学设计方案生成：\n\n主题：${topic}\n学习目标：${JSON.stringify(designerOutput?.objectives || [])}\n教学活动：${JSON.stringify(designerOutput?.activitySequence || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "questions": ["问题1", "问题2"],\n  "alternatives": ["替代方案1", "替代方案2"],\n  "cognitiveConflicts": ["认知冲突1", "认知冲突2"]\n}`;
           break;
-        case 'evaluator':
+        }
+        case 'evaluator': {
           const designerOutputForEvaluator = agentOutputs.designer;
           prompt = `你是评估分析员，负责表现性评价设计。请基于以下教学设计方案生成评价方案：\n\n主题：${topic}\n学习目标：${JSON.stringify(designerOutputForEvaluator?.objectives || [])}\n教学活动：${JSON.stringify(designerOutputForEvaluator?.activitySequence || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "dimensionMapping": [\n    { "dimension": "维度", "objectives": ["目标ID"], "weight": 权重 }\n  ],\n  "rubrics": [\n    {\n      "id": "量规ID",\n      "dimensionId": "维度ID",\n      "levels": [\n        { "level": "等级", "description": "描述", "criteria": "标准" }\n      ]\n    }\n  ],\n  "evidenceCollection": ["证据1", "证据2"]\n}`;
           break;
+        }
       }
       
       // 调用后端API

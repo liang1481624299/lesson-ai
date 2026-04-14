@@ -63,7 +63,7 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
         const errorData = await response.json();
         console.error('API错误详情:', errorData);
         throw new Error(`API请求失败: ${response.status} ${response.statusText} - ${errorData.detail || errorData.message || '未知错误'}`);
-      } catch (e) {
+      } catch {
         throw new Error(`API请求失败: ${response.status} ${response.statusText}`);
       }
     }

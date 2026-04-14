@@ -1,0 +1,188 @@
+name: Frontend CI/CD
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: app2-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  REGISTRY_NAMESPACE: ${{ vars.REGISTRY_NAMESPACE != '' && vars.REGISTRY_NAMESPACE || 'ges-education-intelligence' }}
+  IMAGE_NAME: ${{ vars.IMAGE_NAME != '' && vars.IMAGE_NAME || 'ges-frontend' }}
+
+jobs:
+  ci:
+    name: PR 校验
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: local/app2-ci-check:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  publish:
+    name: 构建并推送镜像
+    needs: ci
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-
+            type=ref,event=branch
+            type=raw,value=latest,enable=${{ github.ref_name == 'master' }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: 触发 1Panel 部署路径更新
+    needs: publish
+    if: >
+      github.event_name != 'pull_request' &&
+      github.ref_name == 'master'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check deploy configuration
+        id: deploy_config
+        run: |
+          if [ -z "${{ secrets.ONEPANEL_SSH_HOST }}" ] || \
+             [ -z "${{ secrets.ONEPANEL_SSH_USER }}" ] || \
+             [ -z "${{ secrets.ONEPANEL_SSH_KEY }}" ] || \
+             [ -z "${{ secrets.GHCR_PULL_USERNAME }}" ] || \
+             [ -z "${{ secrets.GHCR_PULL_TOKEN }}" ] || \
+             [ -z "${{ vars.ONEPANEL_DEPLOY_PATH }}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping frontend deploy because 1Panel SSH/GHCR pull variables are not fully configured."
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload deploy artifacts to server
+        if: steps.deploy_config.outputs.ready == 'true'
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.ONEPANEL_SSH_HOST }}
+          username: ${{ secrets.ONEPANEL_SSH_USER }}
+          key: ${{ secrets.ONEPANEL_SSH_KEY }}
+          port: ${{ vars.ONEPANEL_SSH_PORT != '' && vars.ONEPANEL_SSH_PORT || '22' }}
+          source: "deploy/compose/docker-compose.prod.yml,.env.example,deploy/README.md"
+          target: ${{ vars.ONEPANEL_DEPLOY_PATH }}
+          strip_components: 0
+
+      - name: Update stack through the 1Panel compose path
+        if: steps.deploy_config.outputs.ready == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.ONEPANEL_SSH_HOST }}
+          username: ${{ secrets.ONEPANEL_SSH_USER }}
+          key: ${{ secrets.ONEPANEL_SSH_KEY }}
+          port: ${{ vars.ONEPANEL_SSH_PORT != '' && vars.ONEPANEL_SSH_PORT || '22' }}
+          script: |
+            set -eu
+
+            DEPLOY_PATH="${{ vars.ONEPANEL_DEPLOY_PATH }}"
+            COMPOSE_FILE="${{ vars.ONEPANEL_COMPOSE_FILE != '' && vars.ONEPANEL_COMPOSE_FILE || 'deploy/compose/docker-compose.prod.yml' }}"
+            ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '.env' }}"
+            IMAGE_REPO="${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.IMAGE_NAME }}"
+            IMAGE_TAG="sha-${{ github.sha }}"
+
+            update_env_var() {
+              key="$1"
+              value="$2"
+              file="$3"
+              mkdir -p "$(dirname "$file")"
+              touch "$file"
+              if grep -q "^${key}=" "$file"; then
+                sed -i.bak "s|^${key}=.*|${key}=${value}|" "$file"
+              else
+                printf '%s=%s\n' "$key" "$value" >> "$file"
+              fi
+            }
+
+            cd "$DEPLOY_PATH"
+
+            if [ -n "${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}" ]; then
+              export COMPOSE_PROJECT_NAME="${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}"
+            fi
+
+            if [ ! -f "$ENV_FILE" ]; then
+              echo "Missing runtime env file: $ENV_FILE"
+              echo "Create it from .env.example and fill real runtime values before enabling deploy."
+              exit 1
+            fi
+
+            echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ${{ env.REGISTRY }} -u "${{ secrets.GHCR_PULL_USERNAME }}" --password-stdin
+
+            update_env_var "FRONTEND_IMAGE" "${IMAGE_REPO}:${IMAGE_TAG}" "$ENV_FILE"
+
+            docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull frontend
+            docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d frontend
+            docker image prune -f
