@@ -15,6 +15,7 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
+  REGISTRY_NAMESPACE: ${{ vars.REGISTRY_NAMESPACE != '' && vars.REGISTRY_NAMESPACE || 'ges-education-intelligence' }}
   IMAGE_NAME: ${{ vars.IMAGE_NAME != '' && vars.IMAGE_NAME || 'ges-backend' }}
 
 jobs:
@@ -82,7 +83,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.IMAGE_NAME }}
           tags: |
             type=sha,prefix=sha-
             type=ref,event=branch
@@ -151,7 +152,7 @@ jobs:
             DEPLOY_PATH="${{ vars.ONEPANEL_DEPLOY_PATH }}"
             COMPOSE_FILE="${{ vars.ONEPANEL_COMPOSE_FILE != '' && vars.ONEPANEL_COMPOSE_FILE || 'deploy/compose/docker-compose.prod.yml' }}"
             ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '.env' }}"
-            IMAGE_REPO="${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}"
+            IMAGE_REPO="${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.IMAGE_NAME }}"
             IMAGE_TAG="sha-${{ github.sha }}"
 
             update_env_var() {
