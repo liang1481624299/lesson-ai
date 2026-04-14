@@ -145,6 +145,7 @@ jobs:
           username: ${{ secrets.ONEPANEL_SSH_USER }}
           key: ${{ secrets.ONEPANEL_SSH_KEY }}
           port: ${{ vars.ONEPANEL_SSH_PORT != '' && vars.ONEPANEL_SSH_PORT || '22' }}
+          command_timeout: 45m
           script: |
             set -eu
 
