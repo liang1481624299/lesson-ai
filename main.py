@@ -1,13 +1,15 @@
 """
 FastAPI 后端服务 - 智谱清言流式接口 + 用户认证系统
 """
+import os
 from os import getenv
+
+import chromadb
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from zhipuai import ZhipuAI
-from chromadb import Client
 from user_auth import UserAuthManager
 from neo4j_client import neo4j_conn
 from runtime_config import (
