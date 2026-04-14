@@ -11,7 +11,7 @@ from runtime_config import ensure_directory, get_chroma_persist_dir
 load_dotenv()
 
 # 1. 读取 Excel 文件
-file_path = "teaching_designs.xlsx"  # 你的 Excel 文件路径
+file_path = "car_course.xlsx"  # 你的 Excel 文件路径
 df = pd.read_excel(file_path)
 
 # 2. 初始化 ChromaDB (持久化存储)

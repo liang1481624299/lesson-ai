@@ -41,7 +41,7 @@ class UserAuthManager:
         db_parent = Path(self.db_path).parent
         if str(db_parent) and str(db_parent) != ".":
             db_parent.mkdir(parents=True, exist_ok=True)
-    
+
     def _get_connection(self):
         """获取数据库连接"""
         conn = sqlite3.connect(self.db_path, timeout=10.0, check_same_thread=False)
@@ -55,7 +55,7 @@ class UserAuthManager:
             "DELETE FROM sessions WHERE expires_at <= ?",
             (datetime.now().isoformat(),),
         )
-    
+
     def _init_database(self):
         """初始化数据库"""
         conn = None
@@ -88,7 +88,7 @@ class UserAuthManager:
                     FOREIGN KEY(user_id) REFERENCES users(user_id) ON DELETE CASCADE
                 )
             ''')
-            
+
             # 检查表中是否存在 nickname 和 is_admin 列
             cursor.execute("PRAGMA table_info(users)")
             columns = {row[1] for row in cursor.fetchall()}
@@ -120,7 +120,7 @@ class UserAuthManager:
             ''')
 
             self._cleanup_expired_sessions(cursor)
-            
+
             # 检查是否已有用户，如果没有则创建默认管理员账号
             cursor.execute("SELECT COUNT(*) as count FROM users")
             user_count = cursor.fetchone()["count"]
@@ -155,7 +155,7 @@ class UserAuthManager:
         finally:
             if conn:
                 conn.close()
-    
+
     def hash_password(self, password: str) -> str:
         """
         加密密码
@@ -241,7 +241,7 @@ class UserAuthManager:
             conn.commit()
             conn.close()
             conn = None
-            
+
             print(f"用户 {username} 注册成功")
             return {
                 "success": True,
@@ -273,7 +273,7 @@ class UserAuthManager:
         finally:
             if conn:
                 conn.close()
-    
+
     def login_user(self, username: str, password: str) -> dict:
         """
         用户登录
@@ -290,7 +290,7 @@ class UserAuthManager:
             conn = self._get_connection()
             cursor = conn.cursor()
             self._cleanup_expired_sessions(cursor)
-            
+
             # 查询用户
             cursor.execute("SELECT user_id, password FROM users WHERE username = ?", (username,))
             user_record = cursor.fetchone()
@@ -346,7 +346,7 @@ class UserAuthManager:
         finally:
             if conn:
                 conn.close()
-    
+
     def validate_session(self, session_id: str) -> dict:
         """
         验证 session 是否有效
