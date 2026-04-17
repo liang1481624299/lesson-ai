@@ -2,10 +2,10 @@
 智谱API生成问题 -> 知识图谱查询 端到端测试
 
 流程：
-1. 读取 问题.txt 作为 prompt
+1. 使用内置prompt模板
 2. 调用智谱API生成JSON格式的questions列表
 3. 将questions传递给 /api/kg/query 接口
-4. 输出返回的知识图谱数据
+4. 输出返回的知识图谱数据（节点和关系已去重）
 """
 
 import sys
@@ -18,17 +18,26 @@ from zhipuai import ZhipuAI
 # 加载环境变量
 load_dotenv()
 
-# 路径配置
-QUESTION_FILE = os.path.join(
-    os.path.dirname(os.path.dirname(__file__)), "..", "问题.txt"
-)
+# Prompt 配置
+PROMPT = """你是智识导航员，负责科研转化与知识解构。
+
+主题："我是一位高中物理老师，想展开汽车主题的备课讨论"
+
+请基于以上备课主题，引申出以下2个固定格式问题：
+xx主题在xx年级/学段涉及xx学科有哪些内容
+xx年级/学段的xx主题培养学生什么核心素养和能力
+
+请输出以下内容，格式为JSON：
+{
+  "questions": ["问题"]
+}"""
+
 KG_QUERY_URL = "http://127.0.0.1:8000/api/kg/query"
 
 
 def read_prompt() -> str:
-    """读取问题.txt中的prompt内容。"""
-    with open(QUESTION_FILE, "r", encoding="utf-8") as f:
-        return f.read().strip()
+    """返回内置prompt内容。"""
+    return PROMPT.strip()
 
 
 def generate_questions(prompt: str) -> list[str]:
@@ -160,7 +169,7 @@ def main():
     print("=" * 60)
 
     # 1. 读取prompt
-    print(f"\n读取问题文件: {QUESTION_FILE}")
+    print("\n使用内置prompt模板")
     prompt = read_prompt()
 
     # 2. 调用智谱API生成问题
