@@ -1,9 +1,1 @@
-.env
-.venv/
-.idea/*
 __pycache__
-*.db
-*.sqlite
-*.sqlite3
-chroma_excel_db/
-chroma_db/

@@ -6,7 +6,9 @@ import chromadb
 import pandas as pd
 from dotenv import load_dotenv
 
-from runtime_config import ensure_directory, get_chroma_persist_dir
+import sys, os
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+from lib.runtime_config import ensure_directory, get_chroma_persist_dir
 
 load_dotenv()
 
