@@ -18,6 +18,8 @@ const nodeColors: Record<string, string> = {
   skill: '#10b981',
   standard: '#8b5cf6',
   objective: '#f59e0b',
+  core: '#ec4899',
+  subject: '#6366f1',
 };
 
 const subjectColors: Record<string, string> = {
@@ -36,10 +38,12 @@ const subjectColors: Record<string, string> = {
 };
 
 const nodeSizes: Record<string, number> = {
-  concept: 22,
-  skill: 18,
-  standard: 20,
-  objective: 24,
+  concept: 20,
+  skill: 16,
+  standard: 18,
+  objective: 22,
+  core: 26,
+  subject: 24,
 };
 
 export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
@@ -51,14 +55,31 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const simulationRef = useRef<d3.Simulation<KnowledgeNode, KnowledgeLink> | null>(null);
+  const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [zoom, setZoom] = useState(1);
   const [selectedNode, setSelectedNode] = useState<KnowledgeNode | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // 获取实际的图表尺寸
+  const getGraphDimensions = useCallback(() => {
+    if (isFullscreen && document.fullscreenElement) {
+      return {
+        width: window.innerWidth - 40,
+        height: window.innerHeight - 120,
+      };
+    }
+    return { width, height };
+  }, [isFullscreen, width, height]);
 
   const initGraph = useCallback(() => {
     if (!svgRef.current || data.nodes.length === 0) return;
 
+    const { width: graphWidth, height: graphHeight } = getGraphDimensions();
     const svg = d3.select(svgRef.current);
     svg.selectAll('*').remove();
+
+    // 更新 SVG 尺寸
+    svg.attr('width', graphWidth).attr('height', graphHeight);
 
     const zoomBehavior = d3.zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.3, 3])
@@ -67,6 +88,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
         setZoom(event.transform.k);
       });
 
+    zoomBehaviorRef.current = zoomBehavior;
     svg.call(zoomBehavior);
 
     const g = svg.append('g');
@@ -97,7 +119,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
       .enter()
       .append('line')
       .attr('stroke', '#94a3b8')
-      .attr('stroke-width', 1.5)
+      .attr('stroke-width', 1.4)
       .attr('stroke-opacity', 0.6)
       .attr('marker-end', 'url(#arrow)');
 
@@ -113,7 +135,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
       .attr('fill', '#64748b')
       .attr('text-anchor', 'middle')
       .attr('dy', -3)
-      .text((d) => d.label || '');
+      .text((l) => l.label || '');
 
     // 节点组
     const node = g
@@ -150,18 +172,18 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     // 节点圆形
     node
       .append('circle')
-      .attr('r', (d) => nodeSizes[d.type] || 20)
+      .attr('r', (d) => nodeSizes[d.type] || 18)
       .attr('fill', (d) => subjectColors[d.subject] || '#64748b')
-      .attr('stroke', (d) => nodeColors[d.type] || '#64748b')
+      .attr('stroke', (d) => subjectColors[d.subject] || '#64748b')
       .attr('stroke-width', 3)
       .style('filter', 'drop-shadow(0 2px 4px rgba(0,0,0,0.15))');
 
     // 节点图标（类型标记）
     node
       .append('circle')
-      .attr('r', 6)
-      .attr('cx', (d) => (nodeSizes[d.type] || 20) - 8)
-      .attr('cy', (d) => -(nodeSizes[d.type] || 20) + 8)
+      .attr('r', (d) => (nodeSizes[d.type] || 18) / 10 + 4)
+      .attr('cx', (d) => (nodeSizes[d.type] || 18) - 6)
+      .attr('cy', (d) => -(nodeSizes[d.type] || 18) + 6)
       .attr('fill', (d) => nodeColors[d.type] || '#64748b')
       .attr('stroke', '#fff')
       .attr('stroke-width', 1);
@@ -169,9 +191,9 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     // 节点标签
     node
       .append('text')
-      .attr('dy', (d) => (nodeSizes[d.type] || 20) + 14)
+      .attr('dy', (d) => (nodeSizes[d.type] || 18) + 14)
       .attr('text-anchor', 'middle')
-      .attr('font-size', 10)
+      .attr('font-size', 12)
       .attr('fill', '#334155')
       .attr('font-weight', 500)
       .text((d) => d.label.length > 8 ? d.label.slice(0, 8) + '...' : d.label);
@@ -179,11 +201,12 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     // 学科标签
     node
       .append('text')
-      .attr('dy', (d) => (nodeSizes[d.type] || 20) + 26)
+      .attr('dy', (d) => (nodeSizes[d.type] || 18) + 26)
       .attr('text-anchor', 'middle')
-      .attr('font-size', 8)
+      .attr('font-size', 10)
       .attr('fill', '#64748b')
-      .text((d) => d.grade);
+      .text((d) => d.subject || '');
+
 
     // 点击事件
     node.on('click', (event, d) => {
@@ -206,10 +229,10 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
         d3
           .forceLink<KnowledgeNode, KnowledgeLink>(data.links)
           .id((d) => d.id)
-          .distance(100)
+          .distance(170)
       )
-      .force('charge', d3.forceManyBody().strength(-400))
-      .force('center', d3.forceCenter(width / 2, height / 2))
+      .force('charge', d3.forceManyBody().strength(-100))
+      .force('center', d3.forceCenter(graphWidth / 2, graphHeight / 2))
       .force('collision', d3.forceCollide().radius(50));
 
     simulationRef.current = simulation;
@@ -239,7 +262,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
 
       node.attr('transform', (d) => `translate(${d.x || 0},${d.y || 0})`);
     });
-  }, [data, width, height, onNodeClick]);
+  }, [data, getGraphDimensions, onNodeClick]);
 
   useEffect(() => {
     initGraph();
@@ -252,39 +275,67 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   }, [initGraph]);
 
   const handleZoomIn = () => {
-    if (!svgRef.current) return;
+    if (!svgRef.current || !zoomBehaviorRef.current) return;
     const svg = d3.select(svgRef.current);
-    svg.transition().duration(300).call(
-      (d3.zoom() as any).transform,
-      d3.zoomTransform(svgRef.current).scale(zoom * 1.2)
-    );
+    const currentTransform = d3.zoomTransform(svgRef.current);
+    const newScale = Math.min(currentTransform.k * 1.2, 3);
+
+    svg
+      .transition()
+      .duration(300)
+      .call(
+        zoomBehaviorRef.current.transform as any,
+        d3.zoomIdentity
+          .translate(currentTransform.x, currentTransform.y)
+          .scale(newScale)
+      );
   };
 
   const handleZoomOut = () => {
-    if (!svgRef.current) return;
+    if (!svgRef.current || !zoomBehaviorRef.current) return;
     const svg = d3.select(svgRef.current);
-    svg.transition().duration(300).call(
-      (d3.zoom() as any).transform,
-      d3.zoomTransform(svgRef.current).scale(zoom * 0.8)
-    );
+    const currentTransform = d3.zoomTransform(svgRef.current);
+    const newScale = Math.max(currentTransform.k * 0.8, 0.3);
+
+    svg
+      .transition()
+      .duration(300)
+      .call(
+        zoomBehaviorRef.current.transform as any,
+        d3.zoomIdentity
+          .translate(currentTransform.x, currentTransform.y)
+          .scale(newScale)
+      );
   };
 
   const handleReset = () => {
-    if (!svgRef.current) return;
+    if (!svgRef.current || !zoomBehaviorRef.current) return;
+    const currentTransform = d3.zoomTransform(svgRef.current);
     const svg = d3.select(svgRef.current);
-    svg.transition().duration(300).call(
-      (d3.zoom() as any).transform,
-      d3.zoomIdentity
-    );
+
+    svg
+      .transition()
+      .duration(300)
+      .call(
+        zoomBehaviorRef.current.transform as any,
+        d3.zoomIdentity
+          .translate(currentTransform.x, currentTransform.y)
+          .scale(1)
+      );
+
     setSelectedNode(null);
   };
 
   const handleFullscreen = () => {
     if (!containerRef.current) return;
     if (document.fullscreenElement) {
-      document.exitFullscreen();
+      document.exitFullscreen().then(() => {
+        setIsFullscreen(false);
+      });
     } else {
-      containerRef.current.requestFullscreen();
+      containerRef.current.requestFullscreen().then(() => {
+        setIsFullscreen(true);
+      });
     }
   };
 
@@ -293,11 +344,13 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     skill: '技能要求',
     standard: '学业标准',
     objective: '培养目标',
+    core: '核心主题',
+    subject: '学科领域',
   };
 
   return (
-    <div ref={containerRef} className="relative w-full h-full">
-      <Card className="w-full h-full border-slate-200">
+    <div ref={containerRef} className={`${isFullscreen ? 'fixed inset-0 z-50' : 'relative'} w-full h-full`}>
+      <Card className={`${isFullscreen ? 'rounded-none' : ''} w-full h-full border-slate-200`}>
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between">
             <CardTitle className="text-lg font-semibold text-slate-800 flex items-center gap-2">
@@ -305,10 +358,25 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
               跨学科知识图谱
             </CardTitle>
             <div className="flex items-center gap-1">
-              <Button variant="ghost" size="icon" onClick={handleZoomIn} title="放大">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={handleZoomIn}
+                title="放大"
+                disabled={zoom >= 3}
+              >
                 <ZoomIn className="w-4 h-4" />
               </Button>
-              <Button variant="ghost" size="icon" onClick={handleZoomOut} title="缩小">
+              <span className="text-xs text-slate-500 w-12 text-center">
+                {Math.round(zoom * 100)}%
+              </span>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={handleZoomOut}
+                title="缩小"
+                disabled={zoom <= 0.3}
+              >
                 <ZoomOut className="w-4 h-4" />
               </Button>
               <Button variant="ghost" size="icon" onClick={handleReset} title="重置">
@@ -319,7 +387,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
               </Button>
             </div>
           </div>
-          <div className="flex flex-wrap gap-2 mt-2">
+          <div className="flex flex-wrap gap-3">
             {Object.entries(nodeColors).map(([type, color]) => (
               <Badge
                 key={type}
@@ -327,7 +395,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
                 className="text-xs flex items-center gap-1"
               >
                 <span
-                  className="w-2 h-2 rounded-full"
+                  className="w-3 h-3 rounded-full"
                   style={{ backgroundColor: color }}
                 />
                 {typeLabels[type]}
@@ -336,18 +404,18 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
           </div>
         </CardHeader>
         <CardContent className="p-0">
-          <div className="relative" style={{ width, height }}>
+          <div className="relative" style={{ width: getGraphDimensions().width, height: getGraphDimensions().height }}>
             <svg
               ref={svgRef}
-              width={width}
-              height={height}
+              width={getGraphDimensions().width}
+              height={getGraphDimensions().height}
               className="bg-slate-50"
             />
             {selectedNode && (
               <div className="absolute bottom-4 left-4 right-4 bg-white/95 backdrop-blur rounded-lg shadow-lg p-4 border border-slate-200">
                 <div className="flex items-start justify-between">
                   <div className="flex-1">
-                    <h4 className="font-semibold text-slate-800">
+                    <h4 className="font-semibold text-slate-800 pb-1">
                       {selectedNode.label}
                     </h4>
                     <div className="flex gap-2 mt-1">
@@ -359,7 +427,6 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
                       >
                         {selectedNode.subject}
                       </Badge>
-                      <Badge variant="outline">{selectedNode.grade}</Badge>
                       <Badge
                         style={{
                           backgroundColor: nodeColors[selectedNode.type],
@@ -369,9 +436,9 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
                         {typeLabels[selectedNode.type]}
                       </Badge>
                     </div>
-                    {selectedNode.description && (
+                    {selectedNode.desc && (
                       <p className="mt-2 text-sm text-slate-600">
-                        {selectedNode.description}
+                        {selectedNode.desc}
                       </p>
                     )}
                   </div>

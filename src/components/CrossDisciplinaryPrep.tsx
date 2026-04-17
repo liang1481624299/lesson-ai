@@ -1,17 +1,17 @@
-import { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import type { PrepStep, KnowledgeGraph, TeachingDesign, AgentMessage } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { 
-  Play, 
-  Compass, 
-  Palette, 
-  Users, 
-  ClipboardCheck, 
-  CheckCircle2, 
+import {
+  Play,
+  Compass,
+  Palette,
+  Users,
+  ClipboardCheck,
+  CheckCircle2,
   Send,
   RotateCcw,
   Lightbulb,
@@ -20,19 +20,17 @@ import {
   Award,
   ArrowRight,
   Loader2,
-  Save,
-  Download
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { KnowledgeGraph as KnowledgeGraphComponent } from './KnowledgeGraph';
 
 const mockCarKnowledgeGraph: KnowledgeGraph = {
   nodes: [
-    { id: 'car', label: '汽车', type: 'concept', subject: '通用技术', grade: '高中' },
-    { id: 'energy', label: '能量', type: 'concept', subject: '物理', grade: '高中' },
-    { id: 'motion', label: '运动', type: 'concept', subject: '物理', grade: '高中' },
-    { id: 'physics', label: '物理学', type: 'standard', subject: '物理', grade: '高中' },
-    { id: 'math', label: '数学', type: 'standard', subject: '数学', grade: '高中' },
+    { id: 'car', label: '汽车', type: 'concept', subject: '通用技术' },
+    { id: 'energy', label: '能量', type: 'concept', subject: '物理' },
+    { id: 'motion', label: '运动', type: 'concept', subject: '物理' },
+    { id: 'physics', label: '物理学', type: 'standard', subject: '物理' },
+    { id: 'math', label: '数学', type: 'standard', subject: '数学' },
   ],
   links: [
     { id: 'link-1', source: 'car', target: 'energy', type: 'related' },
@@ -41,6 +39,117 @@ const mockCarKnowledgeGraph: KnowledgeGraph = {
     { id: 'link-4', source: 'motion', target: 'physics', type: 'leads_to' },
     { id: 'link-5', source: 'motion', target: 'math', type: 'leads_to' },
   ],
+};
+
+// 智能体提示词模板
+const AGENT_PROMPTS = {
+  navigator: (topic: string) => `你是智识导航员，负责科研转化与知识解构。请基于以下备课主题生成：\n\n主题：${topic}\n\n**小类学科限制：**\n- 小学阶段只能出现以下学科：语文、数学、语文·书法练习指导、英语、道德与法治、艺术·音乐、艺术·美术、体育与健康、艺术·舞蹈/影视/戏剧、科学、劳动与技术\n- 初中阶段只能出现以下学科：语文、数学、体育与健康、艺术·美术、化学、生物、历史、地理、艺术·音乐、英语、道德与法治、物理、劳动与技术、信息技术、艺术·舞蹈/影视/戏剧\n- 高中阶段只能出现以下学科：语文、音乐、数学、美术、英语、思想政治、艺术、物理、化学、生物学、历史、地理、体育与健康、信息技术、通用技术\n\n生成的知识图谱至少有10个节点，涵盖所有类型和所有大类学科\n\n请输出以下内容，格式为JSON：\n{\n  "drivingQuestion": "驱动性问题",\n  "gradeSuggestions": {"小学": "小学学段建议", "初中": "初中学段建议", "高中": "高中学段建议"},\n  "keyConcepts": ["关键概念1", "关键概念2"],\n  "subjectConnections": [{"subject": "小类学科", "concepts": ["概念1", "概念2"]}],\n  "knowledgeGraph": {"nodes": [{"id": "节点ID", "label": "节点名称", "type": "类型(concept/skill/standard/objective/core/subject)", "subject": "大类学科(物理/数学/化学/生物/地理/信息技术/通用技术/美术/音乐/体育/历史/科学)", "desc": "简短描述"}], "links": [{"source": "源节点ID", "target": "目标节点ID", "label": "关键连结"}]}\n}`,
+
+  designer: (topic: string, navigatorOutput: any) => `你是课程设计师，负责项目式学习架构。请基于以下信息设计教学方案：\n\n主题：${topic}\n驱动性问题：${navigatorOutput?.drivingQuestion || ''}\n关键概念：${navigatorOutput?.keyConcepts?.join(', ') || ''}\n学科关联：${JSON.stringify(navigatorOutput?.subjectConnections || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "objectives": [{"id": "目标ID", "subject": "学科", "grade": "学段", "content": "目标内容", "dimension": "维度"}],\n  "activitySequence": [{"phase": "阶段", "name": "活动名称", "duration": 时长, "objectives": ["目标ID"], "resources": ["资源"]}],\n  "resources": [{"id": "资源ID", "name": "资源名称", "type": "类型", "source": "来源", "description": "描述"}]\n}`,
+
+  collaborator: (topic: string, designerOutput: any) => `你是协作导师，负责反思性实践引导。请基于以下教学设计方案生成：\n\n主题：${topic}\n学习目标：${JSON.stringify(designerOutput?.objectives || [])}\n教学活动：${JSON.stringify(designerOutput?.activitySequence || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "questions": ["问题1", "问题2"],\n  "alternatives": ["替代方案1", "替代方案2"],\n  "cognitiveConflicts": ["认知冲突1", "认知冲突2"]\n}`,
+
+  evaluator: (topic: string, designerOutput: any) => `你是评估分析员，负责表现性评价设计。请基于以下教学设计方案生成评价方案：\n\n主题：${topic}\n学习目标：${JSON.stringify(designerOutput?.objectives || [])}\n教学活动：${JSON.stringify(designerOutput?.activitySequence || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "dimensionMapping": [{"dimension": "维度", "objectives": ["目标ID"], "weight": 权重}],\n  "rubrics": [{"id": "量规ID", "dimensionId": "维度ID", "levels": [{"level": "等级", "description": "描述", "criteria": "标准"}]}],\n  "evidenceCollection": ["证据1", "证据2"]\n}`,
+
+  collaboratorReply: (topic: string, designerOutput: any, userInput: string) => `你是协作导师，请基于以下教学设计方案：\n\n主题：${topic}\n学习目标：${JSON.stringify(designerOutput?.objectives || [])}\n教学活动：${JSON.stringify(designerOutput?.activitySequence || [])}\n\n用简洁的方式（一句话）对用户的反馈进行回应。用户说："${userInput}"。直接给出你的想法或建议，不要太正式。`,
+};
+
+// 默认回复模板
+const DEFAULT_REPLIES = {
+  collaborator: `嗯，这个想法不错。我们可以试试在教学活动中加入这个思路。`,
+};
+
+// Mock 数据
+const MOCK_DATA: Record<string, any> = {
+  navigator: {
+    drivingQuestion: '如何设计一辆既节能又高效的新能源汽车？',
+    knowledgeGraph: mockCarKnowledgeGraph as KnowledgeGraph,
+    gradeSuggestions: {
+      '小学': '通过简单模型了解汽车基本构造，培养科学兴趣',
+      '初中': '探究汽车运动原理，理解能量转化，学习基础编程',
+      '高中': '深入分析汽车动力学，进行工程设计和数学建模'
+    },
+    keyConcepts: ['能量转化', '运动定律', '工程设计', '数据分析'],
+    subjectConnections: [
+      { subject: '物理', concepts: ['牛顿定律', '功和功率', '能量守恒'] },
+      { subject: '数学', concepts: ['函数关系', '数据分析', '数学建模'] },
+      { subject: '信息技术', concepts: ['编程控制', '传感器应用'] },
+      { subject: '通用技术', concepts: ['工程设计', '产品制作'] },
+    ]
+  },
+  designer: {
+    objectives: [
+      { id: 'o1', subject: '物理', grade: '高中', content: '理解牛顿运动定律在汽车运动中的应用', dimension: '知识' },
+      { id: 'o2', subject: '物理', grade: '高中', content: '能够分析汽车的能量转化过程', dimension: '能力' },
+      { id: 'o3', subject: '数学', grade: '高中', content: '建立汽车运动的数学模型', dimension: '能力' },
+      { id: 'o4', subject: '信息技术', grade: '高中', content: '编写程序控制智能小车', dimension: '能力' },
+      { id: 'o5', subject: '通用技术', grade: '高中', content: '按照工程设计流程完成汽车模型制作', dimension: '素养' },
+    ],
+    activitySequence: [
+      { phase: '导入', name: '汽车发展历史探究', duration: 40, objectives: ['o1'], resources: ['视频资料'] },
+      { phase: '探究', name: '汽车运动原理实验', duration: 80, objectives: ['o1', 'o2'], resources: ['实验器材'] },
+      { phase: '实践', name: '智能小车设计与制作', duration: 120, objectives: ['o3', 'o4', 'o5'], resources: ['制作套件'] },
+      { phase: '总结', name: '成果展示与评价', duration: 40, objectives: ['o5'], resources: ['评价量规'] },
+    ],
+    resources: [
+      { id: 'r1', name: '国家中小学智慧教育平台-物理课程', type: '平台', source: '国家平台', description: '牛顿运动定律相关课程资源' },
+      { id: 'r2', name: 'Arduino编程入门', type: '文档', source: '开源社区', description: 'Arduino基础编程教程' },
+      { id: 'r3', name: '新能源汽车科普视频', type: '视频', source: 'B站', description: '介绍新能源汽车原理' },
+    ]
+  },
+  collaborator: {
+    questions: [
+      '如果学生已经学过牛顿定律，如何设计更有挑战性的活动？',
+      '如何平衡理论学习和实践操作的时间分配？',
+      '对于基础较弱的学生，可以提供哪些支持？'
+    ],
+    alternatives: [
+      '可以引入真实汽车数据，进行更复杂的数学建模',
+      '可以增加小组竞赛环节，提高学生参与度',
+      '可以邀请工程师进行线上讲座，增强真实感'
+    ],
+    cognitiveConflicts: [
+      '学生可能认为速度大的汽车一定功率大，如何引导他们理解功率与速度、力的关系？',
+      '学生可能混淆能量守恒与能量转化效率的概念'
+    ]
+  },
+  evaluator: {
+    dimensionMapping: [
+      { dimension: '物理观念', objectives: ['o1', 'o2'], weight: 0.25 },
+      { dimension: '科学思维', objectives: ['o3'], weight: 0.25 },
+      { dimension: '科学探究', objectives: ['o4'], weight: 0.25 },
+      { dimension: '工程实践', objectives: ['o5'], weight: 0.25 },
+    ],
+    rubrics: [
+      {
+        id: 'r1',
+        dimensionId: '物理观念',
+        levels: [
+          { level: '优秀', description: '能够准确运用物理概念分析汽车运动', criteria: '分析全面，计算准确' },
+          { level: '良好', description: '基本理解物理概念，分析有少量错误', criteria: '分析基本正确' },
+          { level: '合格', description: '理解部分概念，需要提示', criteria: '能完成简单分析' },
+          { level: '待改进', description: '概念理解不清，无法正确分析', criteria: '需要大量帮助' },
+        ]
+      },
+      {
+        id: 'r2',
+        dimensionId: '工程实践',
+        levels: [
+          { level: '优秀', description: '独立完成设计制作，作品功能完善', criteria: '作品优秀，有创新' },
+          { level: '良好', description: '基本完成制作，作品功能正常', criteria: '作品完整' },
+          { level: '合格', description: '在帮助下完成制作', criteria: '作品基本可用' },
+          { level: '待改进', description: '无法完成基本制作', criteria: '需要重新学习' },
+        ]
+      }
+    ],
+    evidenceCollection: [
+      '实验报告（过程记录、数据分析）',
+      '设计图纸和制作日志',
+      '程序代码和测试视频',
+      '小组互评和自评表',
+      '最终作品展示和答辩'
+    ]
+  }
 };
 
 export const CrossDisciplinaryPrep: React.FC = () => {
@@ -52,6 +161,25 @@ export const CrossDisciplinaryPrep: React.FC = () => {
   const [collaboratorInput, setCollaboratorInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [finalDesign, setFinalDesign] = useState<TeachingDesign | null>(null);
+  const [isMobile, setIsMobile] = useState(false);
+
+  // 检测屏幕尺寸
+  useEffect(() => {
+    const handleResize = () => {
+      setIsMobile(window.innerWidth < 768);
+    };
+
+    // 初始检测
+    handleResize();
+
+    // 监听窗口大小变化
+    window.addEventListener('resize', handleResize);
+
+    // 清理事件监听器
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
 
   // 处理开始备课
   const handleStart = () => {
@@ -78,34 +206,26 @@ export const CrossDisciplinaryPrep: React.FC = () => {
   // 调用后端API获取智能体输出
   const simulateAgentOutput = async (agentId: string) => {
     setIsProcessing(true);
-    
+
     try {
-      // 根据智能体类型构建请求消息
       let prompt = '';
       switch (agentId) {
-        case 'navigator': {
-          prompt = `你是智识导航员，负责科研转化与知识解构。请基于以下备课主题生成：\n\n主题：${topic}\n\n请输出以下内容，格式为JSON：\n{\n  "drivingQuestion": "驱动性问题",\n  "gradeSuggestions": {\n    "小学": "小学学段建议",\n    "初中": "初中学段建议",\n    "高中": "高中学段建议"\n  },\n  "keyConcepts": ["关键概念1", "关键概念2"],\n  "subjectConnections": [\n    { "subject": "学科名称", "concepts": ["概念1", "概念2"] }\n  ],\n  "knowledgeGraph": {\n    "nodes": [\n      { "id": "节点ID", "label": "节点名称", "type": "类型" }\n    ],\n    "links": [\n      { "source": "源节点ID", "target": "目标节点ID" }\n    ]\n  }\n}`;
+        case 'navigator':
+          prompt = AGENT_PROMPTS.navigator(topic);
           break;
-        }
-        case 'designer': {
-          const navigatorOutput = agentOutputs.navigator;
-          prompt = `你是课程设计师，负责项目式学习架构。请基于以下信息设计教学方案：\n\n主题：${topic}\n驱动性问题：${navigatorOutput?.drivingQuestion || ''}\n关键概念：${navigatorOutput?.keyConcepts?.join(', ') || ''}\n学科关联：${JSON.stringify(navigatorOutput?.subjectConnections || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "objectives": [\n    { "id": "目标ID", "subject": "学科", "grade": "学段", "content": "目标内容", "dimension": "维度" }\n  ],\n  "activitySequence": [\n    { "phase": "阶段", "name": "活动名称", "duration": 时长, "objectives": ["目标ID"], "resources": ["资源"] }\n  ],\n  "resources": [\n    { "id": "资源ID", "name": "资源名称", "type": "类型", "source": "来源", "description": "描述" }\n  ]\n}`;
+        case 'designer':
+          prompt = AGENT_PROMPTS.designer(topic, agentOutputs.navigator);
           break;
-        }
-        case 'collaborator': {
-          const designerOutput = agentOutputs.designer;
-          prompt = `你是协作导师，负责反思性实践引导。请基于以下教学设计方案生成：\n\n主题：${topic}\n学习目标：${JSON.stringify(designerOutput?.objectives || [])}\n教学活动：${JSON.stringify(designerOutput?.activitySequence || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "questions": ["问题1", "问题2"],\n  "alternatives": ["替代方案1", "替代方案2"],\n  "cognitiveConflicts": ["认知冲突1", "认知冲突2"]\n}`;
+        case 'collaborator':
+          prompt = AGENT_PROMPTS.collaborator(topic, agentOutputs.designer);
           break;
-        }
-        case 'evaluator': {
-          const designerOutputForEvaluator = agentOutputs.designer;
-          prompt = `你是评估分析员，负责表现性评价设计。请基于以下教学设计方案生成评价方案：\n\n主题：${topic}\n学习目标：${JSON.stringify(designerOutputForEvaluator?.objectives || [])}\n教学活动：${JSON.stringify(designerOutputForEvaluator?.activitySequence || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "dimensionMapping": [\n    { "dimension": "维度", "objectives": ["目标ID"], "weight": 权重 }\n  ],\n  "rubrics": [\n    {\n      "id": "量规ID",\n      "dimensionId": "维度ID",\n      "levels": [\n        { "level": "等级", "description": "描述", "criteria": "标准" }\n      ]\n    }\n  ],\n  "evidenceCollection": ["证据1", "证据2"]\n}`;
+        case 'evaluator':
+          prompt = AGENT_PROMPTS.evaluator(topic, agentOutputs.designer);
           break;
-        }
       }
-      
+
       // 调用后端API
-      const backendURL = '/api/chat' // 'http://localhost:3000/api/chat' // star
+      const backendURL = '/api/chat';
       const response = await fetch(backendURL, {
         method: 'post',
         headers: {
@@ -114,171 +234,58 @@ export const CrossDisciplinaryPrep: React.FC = () => {
         body: JSON.stringify({
           message: prompt,
           model: 'glm-4',
-          stream: false, // 使用同步模式获取完整结果
+          stream: false,
         }),
       });
-      
+
       if (!response.ok) {
         throw new Error('API请求失败');
       }
-      
+
       const data = await response.json();
-      
-      // 提取并解析API返回的JSON数据
       const content = extractCodeBlock(data.content || '');
       let output: any;
-      
+
       try {
         output = JSON.parse(content);
         console.log(`成功解析${agentId}的JSON响应`);
       } catch (parseError) {
         console.error('JSON解析失败:', parseError);
         console.error('原始响应内容:', content);
-        // 解析失败时使用默认数据
         throw new Error('API返回的数据格式不正确');
       }
-      
-      // 确保知识图谱类型正确
+
       if (agentId === 'navigator' && output.knowledgeGraph) {
         output.knowledgeGraph = output.knowledgeGraph as KnowledgeGraph;
       }
-      
+
       setAgentOutputs(prev => ({ ...prev, [agentId]: output }));
     } catch (error) {
       console.error('API调用失败:', error);
       toast.error('智能体分析失败，请稍后重试');
       // 失败时使用模拟数据作为备用
-      let output: any;
-      switch (agentId) {
-        case 'navigator':
-          output = {
-            drivingQuestion: '如何设计一辆既节能又高效的新能源汽车？',
-            knowledgeGraph: mockCarKnowledgeGraph,
-            gradeSuggestions: {
-              '小学': '通过简单模型了解汽车基本构造，培养科学兴趣',
-              '初中': '探究汽车运动原理，理解能量转化，学习基础编程',
-              '高中': '深入分析汽车动力学，进行工程设计和数学建模'
-            },
-            keyConcepts: ['能量转化', '运动定律', '工程设计', '数据分析'],
-            subjectConnections: [
-              { subject: '物理', concepts: ['牛顿定律', '功和功率', '能量守恒'] },
-              { subject: '数学', concepts: ['函数关系', '数据分析', '数学建模'] },
-              { subject: '信息技术', concepts: ['编程控制', '传感器应用'] },
-              { subject: '通用技术', concepts: ['工程设计', '产品制作'] },
-            ]
-          };
-          break;
-        case 'designer':
-          output = {
-            objectives: [
-              { id: 'o1', subject: '物理', grade: '高中', content: '理解牛顿运动定律在汽车运动中的应用', dimension: '知识' },
-              { id: 'o2', subject: '物理', grade: '高中', content: '能够分析汽车的能量转化过程', dimension: '能力' },
-              { id: 'o3', subject: '数学', grade: '高中', content: '建立汽车运动的数学模型', dimension: '能力' },
-              { id: 'o4', subject: '信息技术', grade: '高中', content: '编写程序控制智能小车', dimension: '能力' },
-              { id: 'o5', subject: '通用技术', grade: '高中', content: '按照工程设计流程完成汽车模型制作', dimension: '素养' },
-            ],
-            activitySequence: [
-              { phase: '导入', name: '汽车发展历史探究', duration: 40, objectives: ['o1'], resources: ['视频资料'] },
-              { phase: '探究', name: '汽车运动原理实验', duration: 80, objectives: ['o1', 'o2'], resources: ['实验器材'] },
-              { phase: '实践', name: '智能小车设计与制作', duration: 120, objectives: ['o3', 'o4', 'o5'], resources: ['制作套件'] },
-              { phase: '总结', name: '成果展示与评价', duration: 40, objectives: ['o5'], resources: ['评价量规'] },
-            ],
-            resources: [
-              { id: 'r1', name: '国家中小学智慧教育平台-物理课程', type: '平台', source: '国家平台', description: '牛顿运动定律相关课程资源' },
-              { id: 'r2', name: 'Arduino编程入门', type: '文档', source: '开源社区', description: 'Arduino基础编程教程' },
-              { id: 'r3', name: '新能源汽车科普视频', type: '视频', source: 'B站', description: '介绍新能源汽车原理' },
-            ]
-          };
-          break;
-        case 'collaborator':
-          output = {
-            questions: [
-              '如果学生已经学过牛顿定律，如何设计更有挑战性的活动？',
-              '如何平衡理论学习和实践操作的时间分配？',
-              '对于基础较弱的学生，可以提供哪些支持？'
-            ],
-            alternatives: [
-              '可以引入真实汽车数据，进行更复杂的数学建模',
-              '可以增加小组竞赛环节，提高学生参与度',
-              '可以邀请工程师进行线上讲座，增强真实感'
-            ],
-            cognitiveConflicts: [
-              '学生可能认为速度大的汽车一定功率大，如何引导他们理解功率与速度、力的关系？',
-              '学生可能混淆能量守恒与能量转化效率的概念'
-            ]
-          };
-          break;
-        case 'evaluator':
-          output = {
-            dimensionMapping: [
-              { dimension: '物理观念', objectives: ['o1', 'o2'], weight: 0.25 },
-              { dimension: '科学思维', objectives: ['o3'], weight: 0.25 },
-              { dimension: '科学探究', objectives: ['o4'], weight: 0.25 },
-              { dimension: '工程实践', objectives: ['o5'], weight: 0.25 },
-            ],
-            rubrics: [
-              {
-                id: 'r1',
-                dimensionId: '物理观念',
-                levels: [
-                  { level: '优秀', description: '能够准确运用物理概念分析汽车运动', criteria: '分析全面，计算准确' },
-                  { level: '良好', description: '基本理解物理概念，分析有少量错误', criteria: '分析基本正确' },
-                  { level: '合格', description: '理解部分概念，需要提示', criteria: '能完成简单分析' },
-                  { level: '待改进', description: '概念理解不清，无法正确分析', criteria: '需要大量帮助' },
-                ]
-              },
-              {
-                id: 'r2',
-                dimensionId: '工程实践',
-                levels: [
-                  { level: '优秀', description: '独立完成设计制作，作品功能完善', criteria: '作品优秀，有创新' },
-                  { level: '良好', description: '基本完成制作，作品功能正常', criteria: '作品完整' },
-                  { level: '合格', description: '在帮助下完成制作', criteria: '作品基本可用' },
-                  { level: '待改进', description: '无法完成基本制作', criteria: '需要重新学习' },
-                ]
-              }
-            ],
-            evidenceCollection: [
-              '实验报告（过程记录、数据分析）',
-              '设计图纸和制作日志',
-              '程序代码和测试视频',
-              '小组互评和自评表',
-              '最终作品展示和答辩'
-            ]
-          };
-          break;
+      const mockKey = agentId as keyof typeof MOCK_DATA;
+      if (MOCK_DATA[mockKey]) {
+        setAgentOutputs(prev => ({ ...prev, [agentId]: MOCK_DATA[mockKey] }));
       }
-      setAgentOutputs(prev => ({ ...prev, [agentId]: output }));
     } finally {
       setIsProcessing(false);
     }
   };
 
   // 提交反馈
-  const handleSubmitFeedback = async (agentId: string) => {
-    const fb = feedback[agentId];
+  const handleSubmitFeedback = async (agentId: string, userInput?: string) => {
+    const fb = userInput !== undefined ? userInput : feedback[agentId];
     if (!fb?.trim() && agentId !== 'collaborator') {
       toast.error('请输入您的建议');
       return;
     }
 
     if (agentId === 'collaborator') {
-      // 协作导师多轮交互
-      const newMessage: AgentMessage = {
-        id: `msg-${Date.now()}`,
-        agentId: 'collaborator',
-        type: 'feedback',
-        content: fb,
-        timestamp: new Date().toISOString(),
-      };
-      setCollaboratorMessages(prev => [...prev, newMessage]);
-      
-      // 调用后端API获取智能体回复
       setIsProcessing(true);
-      
+
       try {
-        const prompt = `作为协作导师（反思性实践引导者），请针对用户的反馈给出专业的回应和建议。用户反馈："${fb}"。请保持对话的连贯性和专业性，提供具体的改进建议。`;
-        
+        const prompt = AGENT_PROMPTS.collaboratorReply(topic, agentOutputs.designer, fb);
         const response = await fetch('/api/chat', {
           method: 'POST',
           headers: {
@@ -290,14 +297,14 @@ export const CrossDisciplinaryPrep: React.FC = () => {
             stream: false,
           }),
         });
-        
+
         if (!response.ok) {
           throw new Error('API请求失败');
         }
-        
+
         const data = await response.json();
-        const replyContent = data.content || `感谢您的反馈！针对您的建议"${fb}"，我认为可以进一步优化教学设计。比如，我们可以增加一个"故障诊断"环节，让学生在调试过程中发现问题并解决，这样能更好地培养他们的问题解决能力。您觉得这个建议如何？`;
-        
+        const replyContent = data.content || DEFAULT_REPLIES.collaborator;
+
         const reply: AgentMessage = {
           id: `msg-${Date.now()}-reply`,
           agentId: 'collaborator',
@@ -308,17 +315,18 @@ export const CrossDisciplinaryPrep: React.FC = () => {
         setCollaboratorMessages(prev => [...prev, reply]);
       } catch (error) {
         console.error('协作导师回复失败:', error);
-        // 失败时使用默认回复
         const reply: AgentMessage = {
           id: `msg-${Date.now()}-reply`,
           agentId: 'collaborator',
           type: 'output',
-          content: `感谢您的反馈！针对您的建议"${fb}"，我认为可以进一步优化教学设计。比如，我们可以增加一个"故障诊断"环节，让学生在调试过程中发现问题并解决，这样能更好地培养他们的问题解决能力。您觉得这个建议如何？`,
+          content: DEFAULT_REPLIES.collaborator,
           timestamp: new Date().toISOString(),
         };
         setCollaboratorMessages(prev => [...prev, reply]);
       } finally {
-        setFeedback({ ...feedback, [agentId]: '' });
+        if (agentId !== 'collaborator') {
+          setFeedback({ ...feedback, [agentId]: '' });
+        }
         setIsProcessing(false);
       }
     } else {
@@ -326,7 +334,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
       const steps: PrepStep[] = ['start', 'navigator', 'designer', 'collaborator', 'evaluator', 'end'];
       const currentIndex = steps.indexOf(currentStep as PrepStep);
       const nextStep = steps[currentIndex + 1];
-      
+
       if (nextStep) {
         setCurrentStep(nextStep);
         if (nextStep !== 'end') {
@@ -349,7 +357,32 @@ export const CrossDisciplinaryPrep: React.FC = () => {
     const design: TeachingDesign = {
       topic: topic,
       drivingQuestion: agentOutputs.navigator?.drivingQuestion || '',
-      knowledgeGraph: agentOutputs.navigator?.knowledgeGraph || mockCarKnowledgeGraph,
+      knowledgeGraph: agentOutputs.navigator?.knowledgeGraph || ({
+        nodes: [
+          { id: 'car', label: '汽车', type: 'core' },
+          { id: 'energy', label: '能量', type: 'concept' },
+          { id: 'motion', label: '运动', type: 'concept' },
+          { id: 'design', label: '设计', type: 'skill' },
+          { id: 'data', label: '数据', type: 'skill' },
+          { id: 'physics', label: '物理', type: 'subject' },
+          { id: 'math', label: '数学', type: 'subject' },
+          { id: 'it', label: '信息技术', type: 'subject' },
+          { id: 'tech', label: '通用技术', type: 'subject' }
+        ],
+        links: [
+          { source: 'car', target: 'energy' },
+          { source: 'car', target: 'motion' },
+          { source: 'car', target: 'design' },
+          { source: 'car', target: 'data' },
+          { source: 'energy', target: 'physics' },
+          { source: 'motion', target: 'physics' },
+          { source: 'motion', target: 'math' },
+          { source: 'design', target: 'it' },
+          { source: 'design', target: 'tech' },
+          { source: 'data', target: 'math' },
+          { source: 'data', target: 'it' }
+        ]
+      } as KnowledgeGraph),
       objectives: agentOutputs.designer?.objectives || [],
       activities: agentOutputs.designer?.activitySequence?.map((a: any) => ({
         id: `act-${a.name}`,
@@ -385,21 +418,21 @@ export const CrossDisciplinaryPrep: React.FC = () => {
     ];
 
     return (
-      <div className="flex items-center justify-between bg-slate-50 p-4 rounded-lg mb-6 overflow-x-auto">
+      <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-4 bg-slate-50 p-4 rounded-lg mb-6">
         {steps.map((step, index) => {
           const Icon = step.icon;
           const isActive = currentStep === step.id;
           const isCompleted = steps.findIndex(s => s.id === currentStep) > index;
-          
+
           return (
-            <div key={step.id} className="flex items-center">
-              <div 
-                className={`flex flex-col items-center gap-2 min-w-[80px] ${
+            <React.Fragment key={step.id}>
+              <div
+                className={`flex flex-col items-center gap-2 px-2 py-1 ${
                   isActive ? 'text-blue-600' : isCompleted ? 'text-green-600' : 'text-slate-400'
                 }`}
               >
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center ${
-                  isActive ? 'bg-blue-100 ring-2 ring-blue-500' : 
+                  isActive ? 'bg-blue-100 ring-2 ring-blue-500' :
                   isCompleted ? 'bg-green-100' : 'bg-slate-200'
                 }`}>
                   <Icon className="w-5 h-5" />
@@ -407,11 +440,11 @@ export const CrossDisciplinaryPrep: React.FC = () => {
                 <span className="text-xs font-medium whitespace-nowrap">{step.name}</span>
               </div>
               {index < steps.length - 1 && (
-                <ArrowRight className={`w-4 h-4 mx-2 shrink-0 ${
+                <ArrowRight className={`w-4 h-4 shrink-0 ${
                   isCompleted ? 'text-green-500' : 'text-slate-300'
                 }`} />
               )}
-            </div>
+            </React.Fragment>
           );
         })}
       </div>
@@ -431,7 +464,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
         </p>
         <div className="max-w-lg mx-auto space-y-4">
           <Textarea
-            placeholder="例如：我是一个高中物理教师，想开展汽车主题的备课讨论..."
+            placeholder="例如：我是一个物理教师，想开展汽车主题的备课讨论"
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
             rows={4}
@@ -488,7 +521,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
             {/* 学段建议 */}
             <div>
               <h4 className="font-medium mb-2">学段梯度建议</h4>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 {Object.entries(output.gradeSuggestions).map(([grade, suggestion]) => (
                   <Card key={grade}>
                     <CardHeader className="pb-2">
@@ -505,20 +538,22 @@ export const CrossDisciplinaryPrep: React.FC = () => {
             {/* 知识图谱 */}
             <div>
               <h4 className="font-medium mb-2">跨学科知识图谱</h4>
-              <KnowledgeGraphComponent 
-                data={output.knowledgeGraph} 
-                width={760} 
-                height={400}
-              />
+              <div className="w-full overflow-auto">
+                <KnowledgeGraphComponent
+                  data={output.knowledgeGraph}
+                  width={isMobile ? window.innerWidth - 48 : Math.min(window.innerWidth - 96, 800)}
+                  height={isMobile ? 300 : 500}
+                />
+              </div>
             </div>
 
             {/* 学科关联 */}
             <div>
               <h4 className="font-medium mb-2">学科概念关联</h4>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                 {output.subjectConnections.map((conn: any) => (
                   <Card key={conn.subject}>
-                    <CardHeader className="pb-2">
+                    <CardHeader>
                       <CardTitle className="text-base">{conn.subject}</CardTitle>
                     </CardHeader>
                     <CardContent>
@@ -593,8 +628,8 @@ export const CrossDisciplinaryPrep: React.FC = () => {
               <div className="space-y-2">
                 {output.objectives.map((obj: any) => (
                   <div key={obj.id} className="flex items-start gap-3 p-3 bg-slate-50 rounded-lg">
-                    <Badge style={{ 
-                      backgroundColor: obj.dimension === '知识' ? '#3b82f6' : 
+                    <Badge style={{
+                      backgroundColor: obj.dimension === '知识' ? '#3b82f6' :
                                       obj.dimension === '能力' ? '#10b981' : '#f59e0b'
                     }}>{obj.dimension}</Badge>
                     <div>
@@ -612,13 +647,13 @@ export const CrossDisciplinaryPrep: React.FC = () => {
               <div className="space-y-3">
                 {output.activitySequence.map((act: any, i: number) => (
                   <Card key={i}>
-                    <CardHeader className="pb-2">
+                    <CardHeader>
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <Badge>{act.phase}</Badge>
                           <CardTitle className="text-base">{act.name}</CardTitle>
                         </div>
-                        <span className="text-sm text-slate-500">{act.duration}分钟</span>
+                        <span className="text-sm text-slate-500">{act.duration}</span>
                       </div>
                     </CardHeader>
                     <CardContent>
@@ -636,10 +671,10 @@ export const CrossDisciplinaryPrep: React.FC = () => {
             {/* 资源推荐 */}
             <div>
               <h4 className="font-medium mb-2">国家平台资源</h4>
-              <div className="grid grid-cols-1 gap-2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {output.resources.map((res: any) => (
                   <Card key={res.id}>
-                    <CardContent className="p-3">
+                    <CardContent className="py-1">
                       <div className="flex items-start justify-between">
                         <div>
                           <p className="font-medium">{res.name}</p>
@@ -756,8 +791,8 @@ export const CrossDisciplinaryPrep: React.FC = () => {
                     <p>我已经分析了当前的教学设计方案。您对以上问题和建议有什么看法？或者您有其他想要探讨的问题吗？</p>
                   </div>
                   {collaboratorMessages.map((msg) => (
-                    <div 
-                      key={msg.id} 
+                    <div
+                      key={msg.id}
                       className={`p-3 rounded-lg ${
                         msg.type === 'feedback' ? 'bg-blue-50 ml-8' : 'bg-green-50'
                       }`}
@@ -783,7 +818,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
                   onChange={(e) => setCollaboratorInput(e.target.value)}
                   rows={2}
                 />
-                <Button 
+                <Button
                   onClick={() => {
                     if (collaboratorInput.trim()) {
                       const newMsg: AgentMessage = {
@@ -794,9 +829,8 @@ export const CrossDisciplinaryPrep: React.FC = () => {
                         timestamp: new Date().toISOString(),
                       };
                       setCollaboratorMessages([...collaboratorMessages, newMsg]);
-                      setFeedback({ ...feedback, collaborator: collaboratorInput });
                       setCollaboratorInput('');
-                      handleSubmitFeedback('collaborator');
+                      handleSubmitFeedback('collaborator', collaboratorInput);
                     }
                   }}
                   className="shrink-0"
@@ -853,10 +887,10 @@ export const CrossDisciplinaryPrep: React.FC = () => {
                 <Award className="w-4 h-4 text-amber-500" />
                 素养映射
               </h4>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 {output.dimensionMapping.map((dim: any, i: number) => (
                   <Card key={i}>
-                    <CardContent className="p-3">
+                    <CardContent className="py-1">
                       <div className="flex items-center justify-between mb-1">
                         <span className="font-medium">{dim.dimension}</span>
                         <Badge>{(dim.weight * 100).toFixed(0)}%</Badge>
@@ -876,16 +910,16 @@ export const CrossDisciplinaryPrep: React.FC = () => {
               <div className="space-y-4">
                 {output.rubrics.map((rubric: any) => (
                   <Card key={rubric.id}>
-                    <CardHeader className="pb-2">
+                    <CardHeader>
                       <CardTitle className="text-base">{rubric.dimensionId}</CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <div className="grid grid-cols-4 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-1 md:grid-cols-2 gap-2">
                         {rubric.levels.map((level: any) => (
-                          <div key={level.level} className="border rounded-lg p-2">
+                          <div key={level.level} className="border rounded-lg p-4">
                             <Badge className="mb-2">{level.level}</Badge>
                             <p className="text-sm text-slate-600">{level.description}</p>
-                            <p className="text-xs text-slate-400 mt-1">{level.criteria}</p>
+                            <p className="text-xs text-slate-400 mt-2">{level.criteria}</p>
                           </div>
                         ))}
                       </div>
@@ -948,7 +982,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
     return (
       <div className="space-y-6">
         <Card className="bg-gradient-to-r from-green-50 to-emerald-50 border-green-200">
-          <CardContent className="py-6">
+          <CardContent className="py-1">
             <div className="flex items-center gap-4">
               <div className="w-12 h-12 bg-green-500 rounded-full flex items-center justify-center">
                 <CheckCircle2 className="w-6 h-6 text-white" />
@@ -968,7 +1002,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
                 <CardTitle>完整教学设计</CardTitle>
                 <p className="text-sm text-slate-500">{finalDesign.topic}</p>
               </div>
-              <div className="flex gap-2">
+              {/* <div className="flex gap-2">
                 <Button variant="outline">
                   <Save className="w-4 h-4 mr-2" />
                   保存
@@ -977,7 +1011,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
                   <Download className="w-4 h-4 mr-2" />
                   导出
                 </Button>
-              </div>
+              </div> */}
             </div>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -1016,13 +1050,13 @@ export const CrossDisciplinaryPrep: React.FC = () => {
               <div className="space-y-3">
                 {finalDesign.activities.map((act) => (
                   <Card key={act.id}>
-                    <CardHeader className="pb-2">
+                    <CardHeader>
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <Badge>{act.phase}</Badge>
                           <CardTitle className="text-base">{act.name}</CardTitle>
                         </div>
-                        <span className="text-sm text-slate-500">{act.duration}分钟</span>
+                        <span className="text-sm text-slate-500">{act.duration}</span>
                       </div>
                     </CardHeader>
                     <CardContent>
@@ -1038,7 +1072,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
               <h4 className="font-medium mb-2">教学评价</h4>
               <div className="space-y-2">
                 {finalDesign.evaluation.dimensions.map((dim: any) => (
-                  <div key={dim.dimension} className="flex items-center justify-between p-2 bg-slate-50 rounded">
+                  <div key={dim.dimension} className="flex items-center justify-between p-3 bg-slate-50 rounded">
                     <span>{dim.dimension}</span>
                     <Badge>{(dim.weight * 100).toFixed(0)}%</Badge>
                   </div>

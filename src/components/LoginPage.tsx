@@ -144,8 +144,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 flex items-center justify-center p-4">
-      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 overflow-y-auto">
+      <div className="w-full max-w-5xl mx-auto p-4 py-8 grid grid-cols-1 lg:grid-cols-2 gap-8 items-center min-h-screen">
         {/* 左侧介绍 */}
         <div className="space-y-6">
           <div className="space-y-2">

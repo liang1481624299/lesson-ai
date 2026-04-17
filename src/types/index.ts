@@ -64,10 +64,9 @@ export interface Comment {
 export interface KnowledgeNode {
   id: string;
   label: string;
+  type: string;
   subject: string;
-  grade: string;
-  type: 'concept' | 'skill' | 'standard' | 'objective';
-  description?: string;
+  desc?: string;
   x?: number;
   y?: number;
   fx?: number | null;
@@ -77,10 +76,10 @@ export interface KnowledgeNode {
 // 知识图谱连线
 export interface KnowledgeLink {
   id: string;
+  type: string;
+  label?: string;
   source: string | KnowledgeNode;
   target: string | KnowledgeNode;
-  type: 'prerequisite' | 'related' | 'leads_to';
-  label?: string;
 }
 
 // 知识图谱
