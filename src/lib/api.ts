@@ -1,7 +1,5 @@
-// API服务，用于调用大模型接口
-
-const API_URL = 'https://open.bigmodel.cn/api/paas/v4/chat/completions';
-const API_KEY = '50028e3c246841938333b35e2f37e866.zEGUnMZv0a8p5tiY'; // 需要替换为真实的API密钥
+// API服务，通过后端代理调用大模型，避免前端暴露真实密钥
+const API_URL = '/api/chat';
 
 // 大模型请求参数接口
 interface LLMRequest {
@@ -14,25 +12,9 @@ interface LLMRequest {
   max_tokens?: number;
 }
 
-// 大模型响应接口
-interface LLMResponse {
-  id: string;
-  object: string;
-  created: number;
-  model: string;
-  choices: {
-    index: number;
-    message: {
-      role: 'assistant';
-      content: string;
-    };
-    finish_reason: string;
-  }[];
-  usage: {
-    prompt_tokens: number;
-    completion_tokens: number;
-    total_tokens: number;
-  };
+interface BackendChatResponse {
+  content?: string;
+  detail?: string;
 }
 
 // 提取Markdown代码块中的内容
@@ -49,15 +31,12 @@ const extractCodeBlock = (content: string): string => {
 
 // 调用大模型API
 export const callLLM = async (model: string, messages: LLMRequest['messages']): Promise<string> => {
-  const request: LLMRequest = {
-    model,
-    messages,
-    temperature: 0.7,
-    max_tokens: 2000,
-  };
+  const prompt = messages
+    .map(({ role, content }) => `${role.toUpperCase()}: ${content}`)
+    .join('\n\n');
 
   try {
-    console.log('调用大模型API:', {
+    console.log('调用后端大模型代理:', {
       url: API_URL,
       model,
       messageCount: messages.length,
@@ -68,9 +47,12 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${API_KEY}`,
       },
-      body: JSON.stringify(request),
+      body: JSON.stringify({
+        message: prompt,
+        model,
+        stream: false,
+      }),
     });
 
     console.log('API响应状态:', response.status, response.statusText);
@@ -80,20 +62,16 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
       try {
         const errorData = await response.json();
         console.error('API错误详情:', errorData);
-        throw new Error(`API请求失败: ${response.status} ${response.statusText} - ${errorData.error?.message || '未知错误'}`);
-      } catch (e) {
+        throw new Error(`API请求失败: ${response.status} ${response.statusText} - ${errorData.detail || errorData.message || '未知错误'}`);
+      } catch {
         throw new Error(`API请求失败: ${response.status} ${response.statusText}`);
       }
     }
 
-    const data: LLMResponse = await response.json();
-    console.log('API响应成功:', {
-      model: data.model,
-      completionTokens: data.usage?.completion_tokens,
-      totalTokens: data.usage?.total_tokens
-    });
-
-    let content = data.choices[0]?.message?.content || '';
+    const data: BackendChatResponse = await response.json();
+    console.log('后端代理响应成功');
+    
+    let content = data.content || '';
     console.log('原始响应内容:', content.substring(0, 200) + '...');
 
     // 提取Markdown代码块中的内容

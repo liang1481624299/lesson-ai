@@ -151,7 +151,7 @@ function App() {
     if (!user) return null;
 
     // 仅管理员可见的菜单项
-    let navItems = [
+    const navItems = [
       { id: 'prep' as NavSection, name: '跨学科备课区', icon: Users },
       { id: 'my-plans' as NavSection, name: '我的备课方案', icon: FileText },
     ];

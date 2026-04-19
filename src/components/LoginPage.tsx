@@ -77,7 +77,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
         name: userInfo.nickname || userInfo.username,
         is_admin: userInfo.is_admin || 0,
       });
-    } catch (err) {
+    } catch {
       setError('登录失败，请检查网络连接');
       setIsLoading(false);
     }
@@ -137,7 +137,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLogin }) => {
       setIsRegistering(false);
       setError('');
       setIsLoading(false);
-    } catch (err) {
+    } catch {
       setError('注册失败，请检查网络连接');
       setIsLoading(false);
     }
