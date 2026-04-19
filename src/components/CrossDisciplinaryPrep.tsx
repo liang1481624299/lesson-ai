@@ -454,6 +454,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
     const design: TeachingDesign = {
       topic: topic,
       drivingQuestion: agentOutputs.navigator?.drivingQuestion || '',
+      knowledgeGraph: agentOutputs.navigator?.knowledgeGraph || { nodes: [], links: [] },
       objectives: agentOutputs.designer?.objectives || [],
       activities: agentOutputs.designer?.activitySequence?.map((a: any) => ({
         id: `act-${a.name}`,
