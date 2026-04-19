@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import type { PrepStep, TeachingDesign, AgentMessage } from '@/types';
+import type { PrepStep,KnowledgeGraph,TeachingDesign, AgentMessage } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -23,11 +23,29 @@ import {
   Save,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { KnowledgeGraph as KnowledgeGraphComponent } from './KnowledgeGraph';
 import { getSession } from '@/lib/session';
+
+const mockCarKnowledgeGraph: KnowledgeGraph = {
+  nodes: [
+    { id: 'car', label: '汽车', type: 'concept', subject: '通用技术' },
+    { id: 'energy', label: '能量', type: 'concept', subject: '物理' },
+    { id: 'motion', label: '运动', type: 'concept', subject: '物理' },
+    { id: 'physics', label: '物理学', type: 'standard', subject: '物理' },
+    { id: 'math', label: '数学', type: 'standard', subject: '数学' },
+  ],
+  links: [
+    { id: 'link-1', source: 'car', target: 'energy', type: 'related' },
+    { id: 'link-2', source: 'car', target: 'motion', type: 'related' },
+    { id: 'link-3', source: 'energy', target: 'physics', type: 'leads_to' },
+    { id: 'link-4', source: 'motion', target: 'physics', type: 'leads_to' },
+    { id: 'link-5', source: 'motion', target: 'math', type: 'leads_to' },
+  ],
+};
 
 // 智能体提示词模板
 const AGENT_PROMPTS = {
-  navigator: (topic: string) => `你是智识导航员，负责科研转化与知识解构。请基于以下备课主题生成：\n\n主题：${topic}\n\n**小类学科限制：**\n- 小学阶段只能出现以下学科：语文、数学、语文·书法练习指导、英语、道德与法治、艺术·音乐、艺术·美术、体育与健康、艺术·舞蹈/影视/戏剧、科学、劳动与技术\n- 初中阶段只能出现以下学科：语文、数学、体育与健康、艺术·美术、化学、生物、历史、地理、艺术·音乐、英语、道德与法治、物理、劳动与技术、信息技术、艺术·舞蹈/影视/戏剧\n- 高中阶段只能出现以下学科：语文、音乐、数学、美术、英语、思想政治、艺术、物理、化学、生物学、历史、地理、体育与健康、信息技术、通用技术\n\n请输出以下内容，格式为JSON：\n{\n  "drivingQuestion": "驱动性问题",\n  "gradeSuggestions": {"小学": "小学学段建议", "初中": "初中学段建议", "高中": "高中学段建议"},\n  "keyConcepts": ["关键概念1", "关键概念2"],\n  "subjectConnections": [{"subject": "小类学科", "concepts": ["概念1", "概念2"]}]\n}`,
+  navigator: (topic: string) => `你是智识导航员，负责科研转化与知识解构。请基于以下备课主题生成：\n\n主题：${topic}\n\n**小类学科限制：**\n- 小学阶段只能出现以下学科：语文、数学、语文·书法练习指导、英语、道德与法治、艺术·音乐、艺术·美术、体育与健康、艺术·舞蹈/影视/戏剧、科学、劳动与技术\n- 初中阶段只能出现以下学科：语文、数学、体育与健康、艺术·美术、化学、生物、历史、地理、艺术·音乐、英语、道德与法治、物理、劳动与技术、信息技术、艺术·舞蹈/影视/戏剧\n- 高中阶段只能出现以下学科：语文、音乐、数学、美术、英语、思想政治、艺术、物理、化学、生物学、历史、地理、体育与健康、信息技术、通用技术\n\n生成的知识图谱至少有10个节点，涵盖所有类型和所有大类学科\n\n请输出以下内容，格式为JSON：\n{\n  "drivingQuestion": "驱动性问题",\n  "gradeSuggestions": {"小学": "小学学段建议", "初中": "初中学段建议", "高中": "高中学段建议"},\n  "keyConcepts": ["关键概念1", "关键概念2"],\n  "subjectConnections": [{"subject": "小类学科", "concepts": ["概念1", "概念2"]}],\n  "knowledgeGraph": {"nodes": [{"id": "节点ID", "label": "节点名称", "type": "类型(concept/skill/standard/objective/core/subject)", "subject": "大类学科(物理/数学/化学/生物/地理/信息技术/通用技术/美术/音乐/体育/历史/科学)", "desc": "简短描述"}], "links": [{"source": "源节点ID", "target": "目标节点ID", "label": "关键连结"}]}\n}`,
 
   designer: (topic: string, navigatorOutput: any) => `你是课程设计师，负责项目式学习架构。请基于以下信息设计教学方案：\n\n主题：${topic}\n驱动性问题：${navigatorOutput?.drivingQuestion || ''}\n关键概念：${navigatorOutput?.keyConcepts?.join(', ') || ''}\n学科关联：${JSON.stringify(navigatorOutput?.subjectConnections || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "objectives": [{"id": "目标ID", "subject": "学科", "grade": "学段", "content": "目标内容", "dimension": "维度"}],\n  "activitySequence": [{"phase": "阶段", "name": "活动名称", "duration": 时长, "objectives": ["目标ID"], "resources": ["资源"]}],\n  "resources": [{"id": "资源ID", "name": "资源名称", "type": "类型", "source": "来源", "description": "描述"}]\n}`,
 
@@ -47,6 +65,7 @@ const DEFAULT_REPLIES = {
 const MOCK_DATA: Record<string, any> = {
   navigator: {
     drivingQuestion: '如何设计一辆既节能又高效的新能源汽车？',
+    knowledgeGraph: mockCarKnowledgeGraph as KnowledgeGraph,
     gradeSuggestions: {
       '小学': '通过简单模型了解汽车基本构造，培养科学兴趣',
       '初中': '探究汽车运动原理，理解能量转化，学习基础编程',
@@ -311,6 +330,10 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
         console.error('JSON解析失败:', parseError);
         console.error('原始响应内容:', content);
         throw new Error('API返回的数据格式不正确');
+      }
+
+      if (agentId === 'navigator' && output.knowledgeGraph) {
+        output.knowledgeGraph = output.knowledgeGraph as KnowledgeGraph;
       }
 
       setAgentOutputs(prev => ({ ...prev, [agentId]: output }));
@@ -695,6 +718,23 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
                 ))}
               </div>
             </div>
+
+            {/* 知识图谱 */}
+            {output.knowledgeGraph && (
+              <div className="border-t pt-4">
+                <h4 className="font-medium mb-4 flex items-center gap-2">
+                  <Award className="w-4 h-4 text-blue-500" />
+                  知识图谱
+                </h4>
+                <div className="bg-slate-50 p-4 rounded-lg border border-slate-200">
+                  <KnowledgeGraphComponent 
+                    data={output.knowledgeGraph} 
+                    width={800} 
+                    height={400} 
+                  />
+                </div>
+              </div>
+            )}
 
             {/* 学科关联 */}
             <div>

@@ -134,6 +134,7 @@ export interface AgentMessage {
 export interface TeachingDesign {
   topic: string;
   drivingQuestion: string;
+  knowledgeGraph: KnowledgeGraph;
   objectives: LearningObjective[];
   activities: TeachingActivity[];
   resources: Resource[];
