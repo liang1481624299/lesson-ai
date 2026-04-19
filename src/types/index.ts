@@ -134,7 +134,6 @@ export interface AgentMessage {
 export interface TeachingDesign {
   topic: string;
   drivingQuestion: string;
-  knowledgeGraph: KnowledgeGraph;
   objectives: LearningObjective[];
   activities: TeachingActivity[];
   resources: Resource[];
@@ -201,7 +200,7 @@ export interface Rubric {
 }
 
 // 导航状态
-export type NavSection = 'cases' | 'prep';
+export type NavSection = 'cases' | 'prep' | 'my-plans';
 
 // 备课流程步骤
 export type PrepStep = 'start' | 'navigator' | 'designer' | 'collaborator' | 'evaluator' | 'end';

@@ -3,6 +3,7 @@ import type { User, NavSection } from '@/types';
 import { LoginPage } from '@/components/LoginPage';
 import { CaseShowcase } from '@/components/CaseShowcase';
 import { CrossDisciplinaryPrep } from '@/components/CrossDisciplinaryPrep';
+import { MyPrepPlans } from '@/components/MyPrepPlans';
 import { EditUserDialog } from '@/components/EditUserDialog';
 import { ChangePasswordDialog } from '@/components/ChangePasswordDialog';
 import { Button } from '@/components/ui/button';
@@ -14,7 +15,8 @@ import {
   Menu,
   X,
   Lightbulb,
-  GraduationCap
+  GraduationCap,
+  FileText
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getSession, clearSession, logoutUser, validateSession } from '@/lib/session';
@@ -43,10 +45,42 @@ function App() {
               name: session.nickname,
               is_admin: session.is_admin || 0,
             });
-            // 非管理员重定向到备课区
-            if (!session.is_admin) {
+            
+            // 检查是否需要导航到备课页面
+            const navigateToPrep = localStorage.getItem('navigateToPrep');
+            if (navigateToPrep === 'true') {
               setActiveSection('prep');
+              // 清除导航标志
+              localStorage.removeItem('navigateToPrep');
+              
+              // 检查是否需要收起侧边栏
+              const collapseSidebar = localStorage.getItem('collapseSidebar');
+              if (collapseSidebar === 'true') {
+                setSidebarCollapsed(true);
+                // 清除侧边栏收起标志
+                localStorage.removeItem('collapseSidebar');
+              }
+            } else {
+              // 检查 URL 中是否包含 planId
+              const params = new URLSearchParams(window.location.search);
+              const planId = params.get('planId');
+              if (planId) {
+                setActiveSection('prep');
+                
+                // 检查是否需要收起侧边栏
+                const collapseSidebar = localStorage.getItem('collapseSidebar');
+                if (collapseSidebar === 'true') {
+                  setSidebarCollapsed(true);
+                  localStorage.removeItem('collapseSidebar');
+                }
+              } else {
+                // 非管理员重定向到备课区
+                if (!session.is_admin) {
+                  setActiveSection('prep');
+                }
+              }
             }
+            
             toast.success(`欢迎回来，${session.nickname}！`);
           } else {
             // 会话无效，清空
@@ -119,6 +153,7 @@ function App() {
     // 仅管理员可见的菜单项
     let navItems = [
       { id: 'prep' as NavSection, name: '跨学科备课区', icon: Users },
+      { id: 'my-plans' as NavSection, name: '我的备课方案', icon: FileText },
     ];
 
     // 如果是管理员，添加案例展示菜单
@@ -271,12 +306,15 @@ function App() {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-xl font-bold text-slate-800">
-                {currentSection === 'cases' ? '人工智能案例展示交流区' : '跨学科备课区'}
+                {currentSection === 'cases' ? '人工智能案例展示交流区' : 
+                 currentSection === 'prep' ? '跨学科备课区' : '我的备课方案'}
               </h1>
               <p className="text-sm text-slate-500">
                 {currentSection === 'cases'
                   ? '浏览、编辑和评论跨学科AI教学案例'
-                  : '使用智能体协同设计跨学科教学方案'}
+                  : currentSection === 'prep'
+                  ? '使用智能体协同设计跨学科教学方案'
+                  : '管理和查看我的备课方案'}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -292,7 +330,13 @@ function App() {
         <main className="flex-1 overflow-hidden p-6">
           <ScrollArea className="h-full">
             <div className="max-w-6xl mx-auto">
-              {currentSection === 'cases' ? <CaseShowcase /> : <CrossDisciplinaryPrep />}
+              {currentSection === 'cases' ? <CaseShowcase /> : 
+               currentSection === 'prep' ? (
+                 <CrossDisciplinaryPrep 
+                   prepPlanId={new URLSearchParams(window.location.search).get('planId') || undefined} 
+                 />
+               ) : 
+               <MyPrepPlans />}
             </div>
           </ScrollArea>
         </main>

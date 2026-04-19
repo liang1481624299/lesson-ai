@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import type { PrepStep, KnowledgeGraph, TeachingDesign, AgentMessage } from '@/types';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import type { PrepStep, TeachingDesign, AgentMessage } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -20,30 +20,14 @@ import {
   Award,
   ArrowRight,
   Loader2,
+  Save,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { KnowledgeGraph as KnowledgeGraphComponent } from './KnowledgeGraph';
-
-const mockCarKnowledgeGraph: KnowledgeGraph = {
-  nodes: [
-    { id: 'car', label: '汽车', type: 'concept', subject: '通用技术' },
-    { id: 'energy', label: '能量', type: 'concept', subject: '物理' },
-    { id: 'motion', label: '运动', type: 'concept', subject: '物理' },
-    { id: 'physics', label: '物理学', type: 'standard', subject: '物理' },
-    { id: 'math', label: '数学', type: 'standard', subject: '数学' },
-  ],
-  links: [
-    { id: 'link-1', source: 'car', target: 'energy', type: 'related' },
-    { id: 'link-2', source: 'car', target: 'motion', type: 'related' },
-    { id: 'link-3', source: 'energy', target: 'physics', type: 'leads_to' },
-    { id: 'link-4', source: 'motion', target: 'physics', type: 'leads_to' },
-    { id: 'link-5', source: 'motion', target: 'math', type: 'leads_to' },
-  ],
-};
+import { getSession } from '@/lib/session';
 
 // 智能体提示词模板
 const AGENT_PROMPTS = {
-  navigator: (topic: string) => `你是智识导航员，负责科研转化与知识解构。请基于以下备课主题生成：\n\n主题：${topic}\n\n**小类学科限制：**\n- 小学阶段只能出现以下学科：语文、数学、语文·书法练习指导、英语、道德与法治、艺术·音乐、艺术·美术、体育与健康、艺术·舞蹈/影视/戏剧、科学、劳动与技术\n- 初中阶段只能出现以下学科：语文、数学、体育与健康、艺术·美术、化学、生物、历史、地理、艺术·音乐、英语、道德与法治、物理、劳动与技术、信息技术、艺术·舞蹈/影视/戏剧\n- 高中阶段只能出现以下学科：语文、音乐、数学、美术、英语、思想政治、艺术、物理、化学、生物学、历史、地理、体育与健康、信息技术、通用技术\n\n生成的知识图谱至少有10个节点，涵盖所有类型和所有大类学科\n\n请输出以下内容，格式为JSON：\n{\n  "drivingQuestion": "驱动性问题",\n  "gradeSuggestions": {"小学": "小学学段建议", "初中": "初中学段建议", "高中": "高中学段建议"},\n  "keyConcepts": ["关键概念1", "关键概念2"],\n  "subjectConnections": [{"subject": "小类学科", "concepts": ["概念1", "概念2"]}],\n  "knowledgeGraph": {"nodes": [{"id": "节点ID", "label": "节点名称", "type": "类型(concept/skill/standard/objective/core/subject)", "subject": "大类学科(物理/数学/化学/生物/地理/信息技术/通用技术/美术/音乐/体育/历史/科学)", "desc": "简短描述"}], "links": [{"source": "源节点ID", "target": "目标节点ID", "label": "关键连结"}]}\n}`,
+  navigator: (topic: string) => `你是智识导航员，负责科研转化与知识解构。请基于以下备课主题生成：\n\n主题：${topic}\n\n**小类学科限制：**\n- 小学阶段只能出现以下学科：语文、数学、语文·书法练习指导、英语、道德与法治、艺术·音乐、艺术·美术、体育与健康、艺术·舞蹈/影视/戏剧、科学、劳动与技术\n- 初中阶段只能出现以下学科：语文、数学、体育与健康、艺术·美术、化学、生物、历史、地理、艺术·音乐、英语、道德与法治、物理、劳动与技术、信息技术、艺术·舞蹈/影视/戏剧\n- 高中阶段只能出现以下学科：语文、音乐、数学、美术、英语、思想政治、艺术、物理、化学、生物学、历史、地理、体育与健康、信息技术、通用技术\n\n请输出以下内容，格式为JSON：\n{\n  "drivingQuestion": "驱动性问题",\n  "gradeSuggestions": {"小学": "小学学段建议", "初中": "初中学段建议", "高中": "高中学段建议"},\n  "keyConcepts": ["关键概念1", "关键概念2"],\n  "subjectConnections": [{"subject": "小类学科", "concepts": ["概念1", "概念2"]}]\n}`,
 
   designer: (topic: string, navigatorOutput: any) => `你是课程设计师，负责项目式学习架构。请基于以下信息设计教学方案：\n\n主题：${topic}\n驱动性问题：${navigatorOutput?.drivingQuestion || ''}\n关键概念：${navigatorOutput?.keyConcepts?.join(', ') || ''}\n学科关联：${JSON.stringify(navigatorOutput?.subjectConnections || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "objectives": [{"id": "目标ID", "subject": "学科", "grade": "学段", "content": "目标内容", "dimension": "维度"}],\n  "activitySequence": [{"phase": "阶段", "name": "活动名称", "duration": 时长, "objectives": ["目标ID"], "resources": ["资源"]}],\n  "resources": [{"id": "资源ID", "name": "资源名称", "type": "类型", "source": "来源", "description": "描述"}]\n}`,
 
@@ -63,7 +47,6 @@ const DEFAULT_REPLIES = {
 const MOCK_DATA: Record<string, any> = {
   navigator: {
     drivingQuestion: '如何设计一辆既节能又高效的新能源汽车？',
-    knowledgeGraph: mockCarKnowledgeGraph as KnowledgeGraph,
     gradeSuggestions: {
       '小学': '通过简单模型了解汽车基本构造，培养科学兴趣',
       '初中': '探究汽车运动原理，理解能量转化，学习基础编程',
@@ -152,32 +135,102 @@ const MOCK_DATA: Record<string, any> = {
   }
 };
 
-export const CrossDisciplinaryPrep: React.FC = () => {
-  const [currentStep, setCurrentStep] = useState<PrepStep>('start');
-  const [topic, setTopic] = useState('');
-  const [agentOutputs, setAgentOutputs] = useState<Record<string, any>>({});
-  const [feedback, setFeedback] = useState<Record<string, string>>({});
-  const [collaboratorMessages, setCollaboratorMessages] = useState<AgentMessage[]>([]);
+// 从localStorage加载状态
+type PrepState = {
+  currentStep: PrepStep;
+  topic: string;
+  agentOutputs: Record<string, any>;
+  feedback: Record<string, string>;
+  collaboratorMessages: AgentMessage[];
+  finalDesign: TeachingDesign | null;
+};
+
+const loadState = (): PrepState => {
+  try {
+    const savedState = localStorage.getItem('crossDisciplinaryPrepState');
+    if (savedState) {
+      return JSON.parse(savedState);
+    }
+  } catch (error) {
+    console.error('Failed to load state from localStorage:', error);
+  }
+  return {
+    currentStep: 'start',
+    topic: '',
+    agentOutputs: {},
+    feedback: {},
+    collaboratorMessages: [],
+    finalDesign: null,
+  };
+};
+
+// 保存状态到localStorage
+const saveState = (state: PrepState) => {
+  try {
+    localStorage.setItem('crossDisciplinaryPrepState', JSON.stringify(state));
+  } catch (error) {
+    console.error('Failed to save state to localStorage:', error);
+  }
+};
+
+export interface CrossDisciplinaryPrepProps {
+  prepPlanId?: string;
+}
+
+export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ prepPlanId }) => {
+  const [currentStep, setCurrentStep] = useState<PrepStep>(loadState().currentStep);
+  const [topic, setTopic] = useState(loadState().topic);
+  const [agentOutputs, setAgentOutputs] = useState<Record<string, any>>(loadState().agentOutputs);
+  const [feedback, setFeedback] = useState<Record<string, string>>(loadState().feedback);
+  const [collaboratorMessages, setCollaboratorMessages] = useState<AgentMessage[]>(loadState().collaboratorMessages);
   const [collaboratorInput, setCollaboratorInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
-  const [finalDesign, setFinalDesign] = useState<TeachingDesign | null>(null);
-  const [isMobile, setIsMobile] = useState(false);
-
-  // 检测屏幕尺寸
+  const [finalDesign, setFinalDesign] = useState<TeachingDesign | null>(loadState().finalDesign);
+  const [isSaving, setIsSaving] = useState(false);
+  const [planId, setPlanId] = useState<string | undefined>(prepPlanId);
+  
+  // 用于跟踪当前正在进行的API请求
+  const abortControllerRef = useRef<AbortController | null>(null);
+  
+  // 保存状态到localStorage
   useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth < 768);
-    };
+    saveState({
+      currentStep,
+      topic,
+      agentOutputs,
+      feedback,
+      collaboratorMessages,
+      finalDesign,
+    });
+  }, [currentStep, topic, agentOutputs, feedback, collaboratorMessages, finalDesign]);
+  
+  // 重新备课函数
+  const handleRestartPrep = useCallback(() => {
+    // 取消当前正在进行的API请求
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    
+    // 重置所有状态
+    setCurrentStep('start');
+    setTopic('');
+    setAgentOutputs({});
+    setFeedback({});
+    setCollaboratorMessages([]);
+    setCollaboratorInput('');
+    setIsProcessing(false);
+    setFinalDesign(null);
+  }, []);
 
-    // 初始检测
-    handleResize();
-
-    // 监听窗口大小变化
-    window.addEventListener('resize', handleResize);
-
-    // 清理事件监听器
+  // 组件卸载时清理
+  useEffect(() => {
     return () => {
-      window.removeEventListener('resize', handleResize);
+      // 取消所有正在进行的API请求
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
     };
   }, []);
 
@@ -206,6 +259,10 @@ export const CrossDisciplinaryPrep: React.FC = () => {
   // 调用后端API获取智能体输出
   const simulateAgentOutput = async (agentId: string) => {
     setIsProcessing(true);
+    
+    // 创建新的AbortController
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
 
     try {
       let prompt = '';
@@ -236,6 +293,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
           model: 'glm-4',
           stream: false,
         }),
+        signal: abortController.signal, // 添加信号
       });
 
       if (!response.ok) {
@@ -255,21 +313,25 @@ export const CrossDisciplinaryPrep: React.FC = () => {
         throw new Error('API返回的数据格式不正确');
       }
 
-      if (agentId === 'navigator' && output.knowledgeGraph) {
-        output.knowledgeGraph = output.knowledgeGraph as KnowledgeGraph;
-      }
-
       setAgentOutputs(prev => ({ ...prev, [agentId]: output }));
     } catch (error) {
-      console.error('API调用失败:', error);
-      toast.error('智能体分析失败，请稍后重试');
-      // 失败时使用模拟数据作为备用
-      const mockKey = agentId as keyof typeof MOCK_DATA;
-      if (MOCK_DATA[mockKey]) {
-        setAgentOutputs(prev => ({ ...prev, [agentId]: MOCK_DATA[mockKey] }));
+      // 忽略由于取消请求导致的错误
+      if (error instanceof Error && error.name !== 'AbortError') {
+        console.error('API调用失败:', error);
+        toast.error('智能体分析失败，请稍后重试');
+        // 失败时使用模拟数据作为备用
+        const mockKey = agentId as keyof typeof MOCK_DATA;
+        if (MOCK_DATA[mockKey]) {
+          setAgentOutputs(prev => ({ ...prev, [agentId]: MOCK_DATA[mockKey] }));
+        }
       }
     } finally {
-      setIsProcessing(false);
+      // 只有当当前控制器与我们创建的控制器相同时才设置isProcessing为false
+      // 这样可以确保在重新开始备课时不会覆盖新的状态
+      if (abortControllerRef.current === abortController) {
+        setIsProcessing(false);
+        abortControllerRef.current = null;
+      }
     }
   };
 
@@ -283,6 +345,10 @@ export const CrossDisciplinaryPrep: React.FC = () => {
 
     if (agentId === 'collaborator') {
       setIsProcessing(true);
+      
+      // 创建新的AbortController
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
 
       try {
         const prompt = AGENT_PROMPTS.collaboratorReply(topic, agentOutputs.designer, fb);
@@ -296,6 +362,7 @@ export const CrossDisciplinaryPrep: React.FC = () => {
             model: 'glm-4',
             stream: false,
           }),
+          signal: abortController.signal, // 添加信号
         });
 
         if (!response.ok) {
@@ -314,20 +381,27 @@ export const CrossDisciplinaryPrep: React.FC = () => {
         };
         setCollaboratorMessages(prev => [...prev, reply]);
       } catch (error) {
-        console.error('协作导师回复失败:', error);
-        const reply: AgentMessage = {
-          id: `msg-${Date.now()}-reply`,
-          agentId: 'collaborator',
-          type: 'output',
-          content: DEFAULT_REPLIES.collaborator,
-          timestamp: new Date().toISOString(),
-        };
-        setCollaboratorMessages(prev => [...prev, reply]);
-      } finally {
-        if (agentId !== 'collaborator') {
-          setFeedback({ ...feedback, [agentId]: '' });
+        // 忽略由于取消请求导致的错误
+        if (error instanceof Error && error.name !== 'AbortError') {
+          console.error('协作导师回复失败:', error);
+          const reply: AgentMessage = {
+            id: `msg-${Date.now()}-reply`,
+            agentId: 'collaborator',
+            type: 'output',
+            content: DEFAULT_REPLIES.collaborator,
+            timestamp: new Date().toISOString(),
+          };
+          setCollaboratorMessages(prev => [...prev, reply]);
         }
-        setIsProcessing(false);
+      } finally {
+        // 只有当当前控制器与我们创建的控制器相同时才设置isProcessing为false
+        if (abortControllerRef.current === abortController) {
+          if (agentId !== 'collaborator') {
+            setFeedback({ ...feedback, [agentId]: '' });
+          }
+          setIsProcessing(false);
+          abortControllerRef.current = null;
+        }
       }
     } else {
       // 其他智能体进入下一步
@@ -357,32 +431,6 @@ export const CrossDisciplinaryPrep: React.FC = () => {
     const design: TeachingDesign = {
       topic: topic,
       drivingQuestion: agentOutputs.navigator?.drivingQuestion || '',
-      knowledgeGraph: agentOutputs.navigator?.knowledgeGraph || ({
-        nodes: [
-          { id: 'car', label: '汽车', type: 'core' },
-          { id: 'energy', label: '能量', type: 'concept' },
-          { id: 'motion', label: '运动', type: 'concept' },
-          { id: 'design', label: '设计', type: 'skill' },
-          { id: 'data', label: '数据', type: 'skill' },
-          { id: 'physics', label: '物理', type: 'subject' },
-          { id: 'math', label: '数学', type: 'subject' },
-          { id: 'it', label: '信息技术', type: 'subject' },
-          { id: 'tech', label: '通用技术', type: 'subject' }
-        ],
-        links: [
-          { source: 'car', target: 'energy' },
-          { source: 'car', target: 'motion' },
-          { source: 'car', target: 'design' },
-          { source: 'car', target: 'data' },
-          { source: 'energy', target: 'physics' },
-          { source: 'motion', target: 'physics' },
-          { source: 'motion', target: 'math' },
-          { source: 'design', target: 'it' },
-          { source: 'design', target: 'tech' },
-          { source: 'data', target: 'math' },
-          { source: 'data', target: 'it' }
-        ]
-      } as KnowledgeGraph),
       objectives: agentOutputs.designer?.objectives || [],
       activities: agentOutputs.designer?.activitySequence?.map((a: any) => ({
         id: `act-${a.name}`,
@@ -406,6 +454,87 @@ export const CrossDisciplinaryPrep: React.FC = () => {
     setFinalDesign(design);
   };
 
+  // 保存备课方案到数据库
+  const handleSavePrepPlan = async () => {
+    // 从 session 获取用户 ID
+    const session = getSession();
+    if (!session) {
+      toast.error('用户未登录，请先登录');
+      return;
+    }
+
+    const userId = session.userId;
+
+    // 准备保存的数据 - 包含当前阶段所有状态
+    const saveData = {
+      currentStep,
+      topic,
+      agentOutputs,
+      finalDesign,
+      teachingDesign: agentOutputs?.designer,
+      collaborationResult: agentOutputs?.collaborator,
+      evaluationResult: agentOutputs?.evaluator,
+      conversationHistory: collaboratorMessages
+    };
+
+    // 生成保存标题
+    const saveTitle = topic || `备课方案 - ${new Date().toLocaleString()}`;
+
+    setIsSaving(true);
+
+    try {
+      // 准备保存的数据
+      const prepPlanData = {
+        title: saveTitle,
+        topic: topic || '未指定主题',
+        content: saveData,
+        user_id: userId,
+        current_step: currentStep
+      };
+
+      let response;
+      if (planId) {
+        // 更新已存在的方案
+        response = await fetch(`/api/plans/${planId}?session_id=${session.sessionId}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(prepPlanData),
+        });
+      } else {
+        // 创建新方案
+        response = await fetch(`/api/plans?session_id=${session.sessionId}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(prepPlanData),
+        });
+      }
+
+      if (!response.ok) {
+        throw new Error('保存失败');
+      }
+
+      const result = await response.json();
+      if (result.success) {
+        // 保存成功后，记录返回的方案ID（如果是新创建的）
+        if (!planId && result.planId) {
+          setPlanId(result.planId);
+        }
+        toast.success('备课方案保存成功');
+      } else {
+        toast.error('保存失败：' + (result.message || '未知错误'));
+      }
+    } catch (error) {
+      console.error('保存备课方案失败:', error);
+      toast.error('保存失败，请稍后重试');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   // 渲染流程导航
   const renderFlowNav = () => {
     const steps = [
@@ -418,35 +547,67 @@ export const CrossDisciplinaryPrep: React.FC = () => {
     ];
 
     return (
-      <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-4 bg-slate-50 p-4 rounded-lg mb-6">
-        {steps.map((step, index) => {
-          const Icon = step.icon;
-          const isActive = currentStep === step.id;
-          const isCompleted = steps.findIndex(s => s.id === currentStep) > index;
+      <div className="bg-slate-50 p-4 rounded-lg mb-6">
+        <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-4">
+          {steps.map((step, index) => {
+            const Icon = step.icon;
+            const isActive = currentStep === step.id;
+            const isCompleted = steps.findIndex(s => s.id === currentStep) > index;
 
-          return (
-            <React.Fragment key={step.id}>
-              <div
-                className={`flex flex-col items-center gap-2 px-2 py-1 ${
-                  isActive ? 'text-blue-600' : isCompleted ? 'text-green-600' : 'text-slate-400'
-                }`}
-              >
-                <div className={`w-10 h-10 rounded-full flex items-center justify-center ${
-                  isActive ? 'bg-blue-100 ring-2 ring-blue-500' :
-                  isCompleted ? 'bg-green-100' : 'bg-slate-200'
-                }`}>
-                  <Icon className="w-5 h-5" />
+            return (
+              <React.Fragment key={step.id}>
+                <div
+                  className={`flex flex-col items-center gap-2 px-2 py-1 ${
+                    isActive ? 'text-blue-600' : isCompleted ? 'text-green-600' : 'text-slate-400'
+                  }`}
+                >
+                  <div className={`w-10 h-10 rounded-full flex items-center justify-center ${
+                    isActive ? 'bg-blue-100 ring-2 ring-blue-500' :
+                    isCompleted ? 'bg-green-100' : 'bg-slate-200'
+                  }`}>
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <span className="text-xs font-medium whitespace-nowrap">{step.name}</span>
                 </div>
-                <span className="text-xs font-medium whitespace-nowrap">{step.name}</span>
-              </div>
-              {index < steps.length - 1 && (
-                <ArrowRight className={`w-4 h-4 shrink-0 ${
-                  isCompleted ? 'text-green-500' : 'text-slate-300'
-                }`} />
+                {index < steps.length - 1 && (
+                  <ArrowRight className={`w-4 h-4 shrink-0 ${
+                    isCompleted ? 'text-green-500' : 'text-slate-300'
+                  }`} />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+        {currentStep !== 'start' && (
+          <div className="flex justify-end mt-4 gap-2">
+            <Button 
+              variant="outline" 
+              size="sm" 
+              onClick={handleSavePrepPlan}
+              disabled={isSaving}
+            >
+              {isSaving ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  保存中...
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4 mr-2" />
+                  保存方案
+                </>
               )}
-            </React.Fragment>
-          );
-        })}
+            </Button>
+            <Button 
+              variant="outline" 
+              size="sm" 
+              onClick={handleRestartPrep}
+            >
+              <RotateCcw className="w-4 h-4 mr-2" />
+              重新备课
+            </Button>
+          </div>
+        )}
       </div>
     );
   };
@@ -532,18 +693,6 @@ export const CrossDisciplinaryPrep: React.FC = () => {
                     </CardContent>
                   </Card>
                 ))}
-              </div>
-            </div>
-
-            {/* 知识图谱 */}
-            <div>
-              <h4 className="font-medium mb-2">跨学科知识图谱</h4>
-              <div className="w-full overflow-auto">
-                <KnowledgeGraphComponent
-                  data={output.knowledgeGraph}
-                  width={isMobile ? window.innerWidth - 48 : Math.min(window.innerWidth - 96, 800)}
-                  height={isMobile ? 300 : 500}
-                />
               </div>
             </div>
 
