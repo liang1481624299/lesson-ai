@@ -41,7 +41,7 @@ jobs:
         run: uv sync --frozen --no-dev
 
       - name: Lint
-        run: uvx ruff check main.py neo4j_client.py runtime_config.py user_auth.py tests
+        run: uvx ruff check main.py lib/neo4j_client.py lib/runtime_config.py lib/user_auth.py tests
 
       - name: Test
         run: uv run python -m unittest discover -s tests -p "test_*.py" -v
@@ -111,20 +111,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check deploy configuration
+      - name: Resolve deploy image source
         id: deploy_config
+        env:
+          DEPLOY_REGISTRY_VAR: ${{ vars.DEPLOY_REGISTRY }}
+          DEPLOY_REGISTRY_NAMESPACE_VAR: ${{ vars.DEPLOY_REGISTRY_NAMESPACE }}
+          DEPLOY_IMAGE_NAME_VAR: ${{ vars.DEPLOY_IMAGE_NAME }}
+          DEPLOY_REGISTRY_USERNAME_SECRET: ${{ secrets.DEPLOY_REGISTRY_USERNAME }}
+          DEPLOY_REGISTRY_TOKEN_SECRET: ${{ secrets.DEPLOY_REGISTRY_TOKEN }}
+          LEGACY_PULL_USERNAME: ${{ secrets.GHCR_PULL_USERNAME }}
+          LEGACY_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          DEFAULT_REGISTRY: ${{ env.REGISTRY }}
+          DEFAULT_NAMESPACE: ${{ env.REGISTRY_NAMESPACE }}
+          DEFAULT_IMAGE_NAME: ${{ env.IMAGE_NAME }}
         run: |
+          DEPLOY_REGISTRY="${DEPLOY_REGISTRY_VAR:-$DEFAULT_REGISTRY}"
+          DEPLOY_NAMESPACE="${DEPLOY_REGISTRY_NAMESPACE_VAR:-$DEFAULT_NAMESPACE}"
+          DEPLOY_IMAGE_NAME="${DEPLOY_IMAGE_NAME_VAR:-$DEFAULT_IMAGE_NAME}"
+          DEPLOY_USERNAME=""
+          DEPLOY_TOKEN=""
+
+          if [ -n "$DEPLOY_REGISTRY_USERNAME_SECRET" ] && [ -n "$DEPLOY_REGISTRY_TOKEN_SECRET" ]; then
+            DEPLOY_USERNAME="$DEPLOY_REGISTRY_USERNAME_SECRET"
+            DEPLOY_TOKEN="$DEPLOY_REGISTRY_TOKEN_SECRET"
+          elif [ "$DEPLOY_REGISTRY" = "$DEFAULT_REGISTRY" ]; then
+            DEPLOY_USERNAME="$LEGACY_PULL_USERNAME"
+            DEPLOY_TOKEN="$LEGACY_PULL_TOKEN"
+          fi
+
           if [ -z "${{ secrets.ONEPANEL_SSH_HOST }}" ] || \
              [ -z "${{ secrets.ONEPANEL_SSH_USER }}" ] || \
              [ -z "${{ secrets.ONEPANEL_SSH_KEY }}" ] || \
-             [ -z "${{ secrets.GHCR_PULL_USERNAME }}" ] || \
-             [ -z "${{ secrets.GHCR_PULL_TOKEN }}" ] || \
+             [ -z "$DEPLOY_USERNAME" ] || \
+             [ -z "$DEPLOY_TOKEN" ] || \
              [ -z "${{ vars.ONEPANEL_DEPLOY_PATH }}" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping backend deploy because 1Panel SSH/GHCR pull variables are not fully configured."
+            echo "::notice::Skipping backend deploy because 1Panel SSH/deploy registry variables are not fully configured."
             exit 0
           fi
+
           echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "deploy_registry=$DEPLOY_REGISTRY" >> "$GITHUB_OUTPUT"
+          echo "deploy_image_repo=$DEPLOY_REGISTRY/$DEPLOY_NAMESPACE/$DEPLOY_IMAGE_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload deploy artifacts to server
         if: steps.deploy_config.outputs.ready == 'true'
@@ -153,8 +181,12 @@ jobs:
             DEPLOY_PATH="${{ vars.ONEPANEL_DEPLOY_PATH }}"
             COMPOSE_FILE="${{ vars.ONEPANEL_COMPOSE_FILE != '' && vars.ONEPANEL_COMPOSE_FILE || 'deploy/compose/docker-compose.prod.yml' }}"
             ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '.env' }}"
-            IMAGE_REPO="${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.IMAGE_NAME }}"
+            DEPLOY_REGISTRY="${{ steps.deploy_config.outputs.deploy_registry }}"
+            IMAGE_REPO="${{ steps.deploy_config.outputs.deploy_image_repo }}"
             IMAGE_TAG="sha-${{ github.sha }}"
+            PULL_RETRY_COUNT="${{ vars.DEPLOY_PULL_RETRY_COUNT != '' && vars.DEPLOY_PULL_RETRY_COUNT || '30' }}"
+            PULL_RETRY_INTERVAL="${{ vars.DEPLOY_PULL_RETRY_INTERVAL != '' && vars.DEPLOY_PULL_RETRY_INTERVAL || '20' }}"
+            DEFAULT_REGISTRY="${{ env.REGISTRY }}"
 
             update_env_var() {
               key="$1"
@@ -169,6 +201,28 @@ jobs:
               fi
             }
 
+            pull_service_with_retry() {
+              service="$1"
+              attempts="$2"
+              interval="$3"
+              current=1
+
+              while [ "$current" -le "$attempts" ]; do
+                if docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull "$service"; then
+                  return 0
+                fi
+
+                if [ "$current" -eq "$attempts" ]; then
+                  echo "Failed to pull $service after $attempts attempts."
+                  return 1
+                fi
+
+                echo "Pull attempt $current/$attempts failed. Waiting ${interval}s for mirrored image availability."
+                sleep "$interval"
+                current=$((current + 1))
+              done
+            }
+
             cd "$DEPLOY_PATH"
 
             if [ -n "${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}" ]; then
@@ -181,10 +235,21 @@ jobs:
               exit 1
             fi
 
-            echo "${{ secrets.GHCR_PULL_TOKEN }}" | docker login ${{ env.REGISTRY }} -u "${{ secrets.GHCR_PULL_USERNAME }}" --password-stdin
+            if [ -n "${{ secrets.DEPLOY_REGISTRY_USERNAME }}" ] && [ -n "${{ secrets.DEPLOY_REGISTRY_TOKEN }}" ]; then
+              DEPLOY_USERNAME="${{ secrets.DEPLOY_REGISTRY_USERNAME }}"
+              DEPLOY_TOKEN="${{ secrets.DEPLOY_REGISTRY_TOKEN }}"
+            elif [ "$DEPLOY_REGISTRY" = "$DEFAULT_REGISTRY" ]; then
+              DEPLOY_USERNAME="${{ secrets.GHCR_PULL_USERNAME }}"
+              DEPLOY_TOKEN="${{ secrets.GHCR_PULL_TOKEN }}"
+            else
+              echo "Missing deploy registry credentials for $DEPLOY_REGISTRY"
+              exit 1
+            fi
+
+            echo "$DEPLOY_TOKEN" | docker login "$DEPLOY_REGISTRY" -u "$DEPLOY_USERNAME" --password-stdin
 
             update_env_var "BACKEND_IMAGE" "${IMAGE_REPO}:${IMAGE_TAG}" "$ENV_FILE"
 
-            docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull backend
+            pull_service_with_retry backend "$PULL_RETRY_COUNT" "$PULL_RETRY_INTERVAL"
             docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d backend
             docker image prune -f
