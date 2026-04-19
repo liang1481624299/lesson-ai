@@ -23,6 +23,9 @@ from lib.runtime_config import (
 )
 from lib.kg_query import query_knowledge_graph as kg_query
 from neo4j import GraphDatabase
+from pymongo import MongoClient
+from bson.objectid import ObjectId
+from datetime import datetime
 
 # 加载环境变量
 load_dotenv()
@@ -110,6 +113,53 @@ class ChromaConnection:
 chroma_conn = ChromaConnection()
 
 
+# MongoDB 数据库连接
+class MongoDBConnection:
+    """MongoDB 数据库连接管理"""
+
+    _instance = None
+
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super(MongoDBConnection, cls).__new__(cls)
+            cls._instance._initialize()
+        return cls._instance
+
+    def _initialize(self):
+        """初始化 MongoDB 客户端"""
+        try:
+            print("正在初始化 MongoDB 客户端...")
+            
+            # 从环境变量获取 MongoDB 连接信息
+            mongo_uri = getenv("MONGODB_URI", "mongodb://localhost:27017")
+            db_name = getenv("MONGODB_DB", "prep_system")
+            
+            # 创建客户端
+            self.client = MongoClient(mongo_uri)
+            # 获取数据库
+            self.db = self.client[db_name]
+            # 获取集合
+            self.plans_collection = self.db["prep_plans"]
+            
+            print(f"MongoDB 数据库连接成功（数据库: {db_name}）")
+        except Exception as e:
+            print(f"MongoDB 数据库连接失败: {str(e)}")
+            # 即使连接失败，也不阻止服务启动
+            self.client = None
+            self.db = None
+            self.plans_collection = None
+
+    def get_plans_collection(self):
+        """获取备课方案集合"""
+        if not self.plans_collection:
+            raise ValueError("MongoDB 客户端未初始化")
+        return self.plans_collection
+
+
+# 创建 MongoDB 连接实例
+mongo_conn = MongoDBConnection()
+
+
 def _required_env_status() -> dict:
     missing = []
     if not getenv("ZHIPUAI_API_KEY"):
@@ -167,17 +217,28 @@ def _chroma_readiness_status() -> dict:
     }
 
 
+def _mongodb_readiness_status() -> dict:
+    client_ready = mongo_conn.client is not None
+    return {
+        "ok": client_ready,
+        "blocking": False,  # MongoDB 不是必需的
+        "message": "MongoDB 客户端已初始化" if client_ready else "MongoDB 客户端未初始化",
+    }
+
+
 def _build_readiness_payload() -> tuple[bool, dict]:
     env_status = _required_env_status()
     sqlite_status = auth_manager.get_storage_health()
     neo4j_status = _neo4j_readiness_status()
     chroma_status = _chroma_readiness_status()
+    mongodb_status = _mongodb_readiness_status()
 
     ready = (
         env_status["ok"]
         and sqlite_status["ok"]
         and (neo4j_status["ok"] or not neo4j_status["blocking"])
         and (chroma_status["ok"] or not chroma_status["blocking"])
+        and (mongodb_status["ok"] or not mongodb_status["blocking"])
     )
 
     payload = {
@@ -187,6 +248,7 @@ def _build_readiness_payload() -> tuple[bool, dict]:
             "sqlite": sqlite_status,
             "neo4j": neo4j_status,
             "chroma": chroma_status,
+            "mongodb": mongodb_status,
         },
         "config": {
             "server_port": get_server_port(),
@@ -440,6 +502,26 @@ async def neo4j_health_check():
         }
     except Exception as e:
         raise HTTPException(status_code=503, detail=f"Neo4j 连接失败: {str(e)}")
+
+
+@app.get("/api/mongodb/health")
+async def mongodb_health_check():
+    """测试 MongoDB 连通性，不影响主服务启动。"""
+    try:
+        if mongo_conn.client is None:
+            return {
+                "success": False,
+                "message": "MongoDB 客户端未初始化",
+            }
+        
+        # 测试连接
+        mongo_conn.client.admin.command('ping')
+        return {
+            "success": True,
+            "message": "MongoDB 连接正常",
+        }
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=f"MongoDB 连接失败: {str(e)}")
 
 
 # ==================== 用户认证 API ====================
@@ -920,6 +1002,296 @@ async def test_chroma():
         return {"success": True, "message": "Chroma 数据库连接正常"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Chroma 测试失败: {str(e)}")
+
+
+# ==================== 备课方案 API ====================
+
+
+class PrepPlanRequest(BaseModel):
+    """备课方案请求模型"""
+    title: str
+    topic: str
+    content: dict
+    user_id: str
+    current_step: str = None
+
+
+class PrepPlanUpdateRequest(BaseModel):
+    """备课方案更新请求模型"""
+    title: str = None
+    topic: str = None
+    content: dict = None
+    current_step: str = None
+
+
+@app.post("/api/plans")
+async def create_prep_plan(request: PrepPlanRequest, session_id: str = None):
+    """
+    创建备课方案
+    
+    Args:
+        request: 备课方案请求
+        session_id: session ID（验证）
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 验证用户 ID 匹配
+        if session_info["user_id"] != request.user_id:
+            raise HTTPException(status_code=403, detail="无权为其他用户创建备课方案")
+        
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.plans_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.plans_collection
+        
+        # 创建备课方案
+        plan = {
+            "title": request.title,
+            "topic": request.topic,
+            "content": request.content,
+            "user_id": request.user_id,
+            "current_step": request.current_step,
+            "created_at": datetime.utcnow(),
+            "updated_at": datetime.utcnow()
+        }
+        
+        # 插入到 MongoDB
+        result = collection.insert_one(plan)
+        
+        return {
+            "success": True,
+            "message": "备课方案创建成功",
+            "plan_id": str(result.inserted_id)
+        }
+    except HTTPException:
+        raise
+    except ValueError as e:
+        print(f"数据库连接失败: {str(e)}")
+        raise HTTPException(status_code=503, detail=f"数据库连接失败: {str(e)}")
+    except Exception as e:
+        print(f"创建备课方案失败: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"创建备课方案失败: {str(e)}")
+
+
+@app.get("/api/plans")
+async def get_prep_plans(user_id: str = None, session_id: str = None):
+    """
+    获取用户的备课方案列表
+    
+    Args:
+        user_id: 用户 ID
+        session_id: session ID（验证）
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 验证用户 ID 匹配
+        if session_info["user_id"] != user_id:
+            raise HTTPException(status_code=403, detail="无权访问其他用户的备课方案")
+        
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.plans_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.plans_collection
+        
+        # 查询用户的备课方案
+        plans = list(collection.find({"user_id": user_id}).sort("created_at", -1))
+        
+        # 转换 ObjectId 为字符串
+        for plan in plans:
+            plan["_id"] = str(plan["_id"])
+        
+        return {
+            "success": True,
+            "plans": plans,
+            "count": len(plans)
+        }
+    except HTTPException:
+        raise
+    except ValueError as e:
+        print(f"数据库连接失败: {str(e)}")
+        raise HTTPException(status_code=503, detail=f"数据库连接失败: {str(e)}")
+    except Exception as e:
+        print(f"获取备课方案失败: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=f"获取备课方案失败: {str(e)}")
+
+
+@app.get("/api/plans/{plan_id}")
+async def get_prep_plan(plan_id: str, session_id: str = None):
+    """
+    获取单个备课方案
+    
+    Args:
+        plan_id: 备课方案 ID
+        session_id: session ID（验证）
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.plans_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.plans_collection
+        
+        # 查询备课方案
+        plan = collection.find_one({"_id": ObjectId(plan_id)})
+        
+        if not plan:
+            raise HTTPException(status_code=404, detail="备课方案不存在")
+        
+        # 验证用户权限
+        if plan["user_id"] != session_info["user_id"]:
+            raise HTTPException(status_code=403, detail="无权访问此备课方案")
+        
+        # 转换 ObjectId 为字符串
+        plan["_id"] = str(plan["_id"])
+        
+        return {
+            "success": True,
+            "plan": plan
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取备课方案失败: {str(e)}")
+
+
+@app.put("/api/plans/{plan_id}")
+async def update_prep_plan(plan_id: str, request: PrepPlanUpdateRequest, session_id: str = None):
+    """
+    更新备课方案
+    
+    Args:
+        plan_id: 备课方案 ID
+        request: 更新请求
+        session_id: session ID（验证）
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.plans_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.plans_collection
+        
+        # 查询备课方案
+        plan = collection.find_one({"_id": ObjectId(plan_id)})
+        
+        if not plan:
+            raise HTTPException(status_code=404, detail="备课方案不存在")
+        
+        # 验证用户权限
+        if plan["user_id"] != session_info["user_id"]:
+            raise HTTPException(status_code=403, detail="无权修改此备课方案")
+        
+        # 准备更新数据
+        update_data = {}
+        if request.title is not None:
+            update_data["title"] = request.title
+        if request.topic is not None:
+            update_data["topic"] = request.topic
+        if request.content is not None:
+            update_data["content"] = request.content
+        if request.current_step is not None:
+            update_data["current_step"] = request.current_step
+        update_data["updated_at"] = datetime.utcnow()
+        
+        # 更新备课方案
+        collection.update_one({"_id": ObjectId(plan_id)}, {"$set": update_data})
+        
+        return {
+            "success": True,
+            "message": "备课方案更新成功"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"更新备课方案失败: {str(e)}")
+
+
+@app.delete("/api/plans/{plan_id}")
+async def delete_prep_plan(plan_id: str, session_id: str = None):
+    """
+    删除备课方案
+    
+    Args:
+        plan_id: 备课方案 ID
+        session_id: session ID（验证）
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.plans_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.plans_collection
+        
+        # 查询备课方案
+        plan = collection.find_one({"_id": ObjectId(plan_id)})
+        
+        if not plan:
+            raise HTTPException(status_code=404, detail="备课方案不存在")
+        
+        # 验证用户权限
+        if plan["user_id"] != session_info["user_id"]:
+            raise HTTPException(status_code=403, detail="无权删除此备课方案")
+        
+        # 删除备课方案
+        collection.delete_one({"_id": ObjectId(plan_id)})
+        
+        return {
+            "success": True,
+            "message": "备课方案删除成功"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"删除备课方案失败: {str(e)}")
 
 
 # ==================== 知识图谱查询接口 ====================

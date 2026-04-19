@@ -1,1 +1,11 @@
 __pycache__
+.idea/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+*.env
+*.sqlite3
+user_auth.db
