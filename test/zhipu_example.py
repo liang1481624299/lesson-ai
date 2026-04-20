@@ -124,7 +124,156 @@ if __name__ == "__main__":
         print("智谱清言流式对话示例")
         print("=" * 50)
 
-        user_message = "你是一袋猫粮"
+        user_message = """
+你是内容相关度比对助手，负责将我提供的主题与JSON数据进行相关度比对，只需要输出百分数。
+
+主题："我是一位高中科学老师，想展开科学主题的备课讨论"
+
+知识图谱的节点JSON数据：
+{
+  "success": true,
+  "nodes": [
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:123",
+      "label": "动量守恒（碰撞测试）",
+      "type": "KnowledgePoint",
+      "desc": "汽车碰撞中的动量变化与安全设计"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:80",
+      "label": "物理",
+      "type": "Subject",
+      "desc": ""
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:116",
+      "label": "摩擦力（轮胎与地面）",
+      "type": "KnowledgePoint",
+      "desc": "影响汽车启动、制动和转弯的力"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:117",
+      "label": "惯性（刹车时人体前倾）",
+      "type": "KnowledgePoint",
+      "desc": "牛顿第一定律在汽车安全中的应用"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:120",
+      "label": "光的反射（后视镜）",
+      "type": "KnowledgePoint",
+      "desc": "平面镜成像与视野"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:121",
+      "label": "匀速直线运动与v-t图",
+      "type": "KnowledgePoint",
+      "desc": "汽车速度随时间变化关系"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:79",
+      "label": "汽车",
+      "type": "Theme",
+      "desc": "以汽车为载体的跨学科STEM教学主题"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:101",
+      "label": "高二年级",
+      "type": "Grade",
+      "desc": ""
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:100",
+      "label": "高一年级",
+      "type": "Grade",
+      "desc": ""
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:103",
+      "label": "科学探究",
+      "type": "CoreLiteracy",
+      "desc": ""
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:90",
+      "label": "高中",
+      "type": "Stage",
+      "desc": ""
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:126",
+      "label": "一次函数（路程-时间关系）",
+      "type": "KnowledgePoint",
+      "desc": "匀速行驶的s-t图像"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:108",
+      "label": "应用意识",
+      "type": "CoreLiteracy",
+      "desc": ""
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:106",
+      "label": "科学推理",
+      "type": "CoreLiteracy",
+      "desc": ""
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:122",
+      "label": "牛顿第二定律（启动加速）",
+      "type": "KnowledgePoint",
+      "desc": "F=ma，发动机牵引力与加速度"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:119",
+      "label": "简单机械（方向盘/刹车踏板）",
+      "type": "KnowledgePoint",
+      "desc": "轮轴和杠杆原理"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:129",
+      "label": "锂电池工作原理",
+      "type": "KnowledgePoint",
+      "desc": "氧化还原反应中的电子转移"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:111",
+      "label": "微观探析",
+      "type": "CoreLiteracy",
+      "desc": ""
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:107",
+      "label": "数学建模",
+      "type": "CoreLiteracy",
+      "desc": ""
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:118",
+      "label": "能量转换（动能→内能）",
+      "type": "KnowledgePoint",
+      "desc": "刹车盘发热、燃油燃烧做功"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:105",
+      "label": "模型建构",
+      "type": "CoreLiteracy",
+      "desc": ""
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:124",
+      "label": "安培力（电动车电机）",
+      "type": "KnowledgePoint",
+      "desc": "磁场对电流的作用驱动车轮"
+    },
+    {
+      "id": "4:12cfebf1-a162-4ffb-aeff-35a7102053a8:104",
+      "label": "工程思维",
+      "type": "CoreLiteracy",
+      "desc": ""
+    }
+  ]
+}"""
+
         print(f"\n用户: {user_message}")
         print("助手: ", end="", flush=True)
 

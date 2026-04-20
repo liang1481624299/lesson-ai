@@ -47,6 +47,7 @@ RELATIONS_FILE = os.path.join(BASE_DIR, "..", "..", "关系汇总.txt")
 
 # ─────────────────────────── 1. 解析 ───────────────────────────────
 
+
 def parse_nodes(filepath: str) -> list[dict]:
     nodes = []
     with open(filepath, "r", encoding="utf-8") as f:
@@ -59,12 +60,14 @@ def parse_nodes(filepath: str) -> list[dict]:
                 continue
             name, node_type, description = parts[0], parts[1], parts[2]
             cypher = parts[3] if len(parts) > 3 else ""
-            nodes.append({
-                "name": name,
-                "type": node_type,
-                "description": description,
-                "cypher": cypher,
-            })
+            nodes.append(
+                {
+                    "name": name,
+                    "type": node_type,
+                    "description": description,
+                    "cypher": cypher,
+                }
+            )
     return nodes
 
 
@@ -87,17 +90,20 @@ def parse_relations(filepath: str) -> list[dict]:
                 source = match.group(1).strip()
                 rel_type = match.group(2).strip()
                 target = match.group(3).strip()
-                relations.append({
-                    "source": source,
-                    "relation_type": rel_type,
-                    "target": target,
-                    "description": description,
-                    "cypher": cypher,
-                })
+                relations.append(
+                    {
+                        "source": source,
+                        "relation_type": rel_type,
+                        "target": target,
+                        "description": description,
+                        "cypher": cypher,
+                    }
+                )
     return relations
 
 
 # ─────────────────────────── 2. Embedding ──────────────────────────
+
 
 def _call_siliconflow(text: str) -> list[float]:
     headers = {
@@ -105,7 +111,9 @@ def _call_siliconflow(text: str) -> list[float]:
         "Content-Type": "application/json",
     }
     payload = {"model": SILICONFLOW_MODEL, "input": text}
-    resp = requests.post(SILICONFLOW_EMBED_URL, json=payload, headers=headers, timeout=30)
+    resp = requests.post(
+        SILICONFLOW_EMBED_URL, json=payload, headers=headers, timeout=30
+    )
     resp.raise_for_status()
     return resp.json()["data"][0]["embedding"]
 
@@ -131,7 +139,7 @@ def get_embedding(text: str) -> list[float]:
                 return _call_zhipuai(text)
         except Exception as e:
             if attempt < max_retries - 1:
-                time.sleep(2 ** attempt)
+                time.sleep(2**attempt)
             else:
                 raise
 
@@ -193,6 +201,7 @@ REL_TYPE_MAP = {
 
 # ─────────────────────────── 4. 写入 Neo4j ────────────────────────
 
+
 def write_nodes_to_neo4j(driver, nodes: list[dict]):
     """创建所有节点，确保幂等（MERGE）。"""
     with driver.session() as session:
@@ -248,6 +257,7 @@ def _find_node_label(name: str) -> str:
 
 # ─────────────────────────── 5. 写入 Chroma (Cypher 映射) ─────────
 
+
 def build_cypher_semantic_text(rel: dict) -> str:
     """为关系构建语义化查询文本，用于自然语言匹配 Cypher。
 
@@ -256,7 +266,9 @@ def build_cypher_semantic_text(rel: dict) -> str:
     lines = []
 
     # 核心描述
-    lines.append(f"查询: {rel['source']} 与 {rel['target']} 之间的 {rel['relation_type']} 关系")
+    lines.append(
+        f"查询: {rel['source']} 与 {rel['target']} 之间的 {rel['relation_type']} 关系"
+    )
     lines.append(f"描述: {rel['description']}")
 
     # 多种自然语言问法
@@ -329,7 +341,9 @@ def main():
         # 验证
         with driver.session() as session:
             node_count = session.run("MATCH (n) RETURN count(n) AS cnt").single()["cnt"]
-            rel_count = session.run("MATCH ()-[r]->() RETURN count(r) AS cnt").single()["cnt"]
+            rel_count = session.run("MATCH ()-[r]->() RETURN count(r) AS cnt").single()[
+                "cnt"
+            ]
         print(f"  Verification - Nodes: {node_count}, Relations: {rel_count}")
 
     finally:
@@ -360,18 +374,22 @@ def main():
             f"{rel['source']}_{rel['relation_type']}_{rel['target']}".encode("utf-8")
         ).hexdigest()
 
-        print(f"  [{idx}/{len(relations)}] {rel['source']} -{rel['relation_type']}-> {rel['target']}")
+        print(
+            f"  [{idx}/{len(relations)}] {rel['source']} -{rel['relation_type']}-> {rel['target']}"
+        )
 
         embedding = get_embedding(semantic_text)
 
         ids.append(doc_id)
         documents.append(semantic_text)
-        metadatas.append({
-            "source": rel["source"],
-            "target": rel["target"],
-            "relation_type": rel["relation_type"],
-            "cypher": rel["cypher"],
-        })
+        metadatas.append(
+            {
+                "source": rel["source"],
+                "target": rel["target"],
+                "relation_type": rel["relation_type"],
+                "cypher": rel["cypher"],
+            }
+        )
         embeddings.append(embedding)
 
         if len(ids) >= 10 or idx == len(relations):
@@ -410,7 +428,9 @@ def main():
         if results["documents"][0]:
             meta = results["metadatas"][0][0]
             dist = results["distances"][0][0]
-            print(f"  Match: {meta['source']} -{meta['relation_type']}-> {meta['target']}")
+            print(
+                f"  Match: {meta['source']} -{meta['relation_type']}-> {meta['target']}"
+            )
             print(f"  Distance: {dist:.4f}")
             print(f"  Cypher: {meta['cypher']}")
 

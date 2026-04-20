@@ -21,16 +21,19 @@ load_dotenv()
 # Prompt 配置
 PROMPT = """你是智识导航员，负责科研转化与知识解构。
 
-主题："我是一位高中物理老师，想展开汽车主题的备课讨论"
+主题："我是一位高中物理老师，想展开物理主题的备课讨论"
 
-请基于以上备课主题，引申出以下2个固定格式问题：
+请基于以上备课主题，根据关键词排列组合，引申出以下2个固定格式问题和另外5个简短的相关问题：
 xx主题在xx年级/学段涉及xx学科有哪些内容
 xx年级/学段的xx主题培养学生什么核心素养和能力
+
+简短问题要求：必须包含主题中的学段、年级和学科
 
 请输出以下内容，格式为JSON：
 {
   "questions": ["问题"]
 }"""
+
 
 KG_QUERY_URL = "http://127.0.0.1:8000/api/kg/query"
 
@@ -147,7 +150,7 @@ def print_results(results: dict):
         rel_type = rel.get("type", "")
         source_id = rel.get("source", "")
         target_id = rel.get("target", "")
-        decs = rel.get("decs", "")
+        decs = rel.get("decs", "") or ""
         decs_preview = (decs[:40] + "...") if len(decs) > 40 else decs
 
         # 根据 ID 查找节点名称

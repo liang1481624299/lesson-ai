@@ -139,13 +139,13 @@ def _execute_cypher(cypher: str) -> list[dict]:
 # ─────────────────────────── 核心查询接口 ─────────────────────────
 
 
-def query_knowledge_graph(queries: list[str], n_results: int = 2) -> list[dict]:
+def query_knowledge_graph(queries: list[str], n_results: int = 3) -> list[dict]:
     """
     传入语义化查询数组，返回 Neo4j 节点/关系数据。
 
     Args:
         queries: 自然语言查询语句列表，如 ["汽车主题覆盖哪些学科", "摩擦力属于哪个学科"]
-        n_results: 每个查询返回的匹配结果数（默认2）
+        n_results: 每个查询返回的匹配结果数
 
     Returns:
         list[dict]: 每条查询对应的 Neo4j 查询结果列表
@@ -237,13 +237,13 @@ def query_knowledge_graph(queries: list[str], n_results: int = 2) -> list[dict]:
     return results
 
 
-def query_single(text: str, n_results: int = 2) -> dict:
+def query_single(text: str, n_results: int = 3) -> dict:
     """
     单条查询快捷方法。
 
     Args:
         text: 自然语言查询
-        n_results: 返回匹配数（默认2）
+        n_results: 返回匹配数
 
     Returns:
         dict: 查询结果
