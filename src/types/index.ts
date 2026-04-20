@@ -65,7 +65,6 @@ export interface KnowledgeNode {
   id: string;
   label: string;
   type: string;
-  subject: string;
   desc?: string;
   x?: number;
   y?: number;
@@ -78,6 +77,7 @@ export interface KnowledgeLink {
   id: string;
   type: string;
   label?: string;
+  decs?: string;
   source: string | KnowledgeNode;
   target: string | KnowledgeNode;
 }

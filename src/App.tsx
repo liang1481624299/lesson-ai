@@ -21,13 +21,39 @@ import {
 import { toast } from 'sonner';
 import { getSession, clearSession, logoutUser, validateSession } from '@/lib/session';
 
+// 从localStorage加载保存的板块
+const loadSavedSection = (): NavSection => {
+  try {
+    const saved = localStorage.getItem('appActiveSection');
+    if (saved === 'cases' || saved === 'prep' || saved === 'my-plans') {
+      return saved;
+    }
+  } catch {}
+  return 'cases';
+};
+
+// 保存当前板块到localStorage
+const saveActiveSection = (section: NavSection) => {
+  try {
+    localStorage.setItem('appActiveSection', section);
+  } catch {}
+};
+
 function App() {
   const [user, setUser] = useState<User | null>(null);
-  const [activeSection, setActiveSection] = useState<NavSection>('cases');
+  const [activeSection, setActiveSection] = useState<NavSection>(loadSavedSection);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [changePasswordDialogOpen, setChangePasswordDialogOpen] = useState(false);
   const [isCheckingSession, setIsCheckingSession] = useState(true);
+  const [initialLoadComplete, setInitialLoadComplete] = useState(false);
+
+  // 保存当前板块到localStorage（仅在初始加载完成后）
+  useEffect(() => {
+    if (initialLoadComplete) {
+      saveActiveSection(activeSection);
+    }
+  }, [activeSection, initialLoadComplete]);
 
   // 在组件挂载时检查会话
   useEffect(() => {
@@ -45,14 +71,14 @@ function App() {
               name: session.nickname,
               is_admin: session.is_admin || 0,
             });
-            
+
             // 检查是否需要导航到备课页面
             const navigateToPrep = localStorage.getItem('navigateToPrep');
             if (navigateToPrep === 'true') {
               setActiveSection('prep');
               // 清除导航标志
               localStorage.removeItem('navigateToPrep');
-              
+
               // 检查是否需要收起侧边栏
               const collapseSidebar = localStorage.getItem('collapseSidebar');
               if (collapseSidebar === 'true') {
@@ -61,26 +87,26 @@ function App() {
                 localStorage.removeItem('collapseSidebar');
               }
             } else {
-              // 检查 URL 中是否包含 planId
-              const params = new URLSearchParams(window.location.search);
-              const planId = params.get('planId');
-              if (planId) {
-                setActiveSection('prep');
-                
-                // 检查是否需要收起侧边栏
-                const collapseSidebar = localStorage.getItem('collapseSidebar');
-                if (collapseSidebar === 'true') {
-                  setSidebarCollapsed(true);
-                  localStorage.removeItem('collapseSidebar');
-                }
-              } else {
-                // 非管理员重定向到备课区
-                if (!session.is_admin) {
-                  setActiveSection('prep');
-                }
-              }
+                // 检查 URL 中是否包含 planId
+                const params = new URLSearchParams(window.location.search);
+                const planId = params.get('planId');
+                if (planId) {
+                  // 只有在没有保存的板块时才跳转到备课区（为了兼容直接带planId的链接）
+                  const savedSection = localStorage.getItem('appActiveSection');
+                  if (!savedSection || savedSection === 'cases') {
+                    setActiveSection('prep');
+                  }
+
+                  // 检查是否需要收起侧边栏
+                  const collapseSidebar = localStorage.getItem('collapseSidebar');
+                  if (collapseSidebar === 'true') {
+                    setSidebarCollapsed(true);
+                    localStorage.removeItem('collapseSidebar');
+                  }
+               }
+               // 删除非管理员的默认重定向，让持久化机制自然工作
             }
-            
+
             toast.success(`欢迎回来，${session.nickname}！`);
           } else {
             // 会话无效，清空
@@ -91,6 +117,7 @@ function App() {
         console.error('会话检查失败:', error);
       } finally {
         setIsCheckingSession(false);
+        setInitialLoadComplete(true);
       }
     };
 
@@ -105,12 +132,16 @@ function App() {
       name: userData.name,
       is_admin: userData.is_admin || 0,
     });
-    // 非管理员登录后自动切换到备课区
-    if (!userData.is_admin) {
+    // 登录后恢复保存的板块（如果存在且用户有权限访问）
+    const savedSection = loadSavedSection();
+    if (savedSection === 'cases' && !userData.is_admin) {
+      // 非管理员无法访问 cases 板块，回到 prep
       setActiveSection('prep');
     } else {
-      setActiveSection('cases');
+      // 使用保存的板块或默认板块
+      setActiveSection(savedSection);
     }
+    setInitialLoadComplete(true);
     toast.success(`欢迎回来，${userData.name}！`);
   };
 
@@ -306,7 +337,7 @@ function App() {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-xl font-bold text-slate-800">
-                {currentSection === 'cases' ? '人工智能案例展示交流区' : 
+                {currentSection === 'cases' ? '人工智能案例展示交流区' :
                  currentSection === 'prep' ? '跨学科备课区' : '我的备课方案'}
               </h1>
               <p className="text-sm text-slate-500">
@@ -330,12 +361,12 @@ function App() {
         <main className="flex-1 overflow-hidden p-6">
           <ScrollArea className="h-full">
             <div className="max-w-6xl mx-auto">
-              {currentSection === 'cases' ? <CaseShowcase /> : 
+              {currentSection === 'cases' ? <CaseShowcase /> :
                currentSection === 'prep' ? (
-                 <CrossDisciplinaryPrep 
-                   prepPlanId={new URLSearchParams(window.location.search).get('planId') || undefined} 
+                 <CrossDisciplinaryPrep
+                   prepPlanId={new URLSearchParams(window.location.search).get('planId') || undefined}
                  />
-               ) : 
+               ) :
                <MyPrepPlans />}
             </div>
           </ScrollArea>
