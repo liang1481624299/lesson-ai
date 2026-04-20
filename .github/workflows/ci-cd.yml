@@ -7,16 +7,10 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: backend-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
-env:
-  REGISTRY: ghcr.io
-  REGISTRY_NAMESPACE: ${{ vars.REGISTRY_NAMESPACE != '' && vars.REGISTRY_NAMESPACE || 'ges-education-intelligence' }}
-  IMAGE_NAME: ${{ vars.IMAGE_NAME != '' && vars.IMAGE_NAME || 'ges-backend' }}
 
 jobs:
   ci:
@@ -59,112 +53,36 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  publish:
-    name: 构建并推送镜像
-    needs: ci
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract image metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=sha,prefix=sha-,format=long
-            type=ref,event=branch
-            type=raw,value=latest,enable=${{ github.ref_name == 'master' }}
-
-      - name: Build and push image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Smoke test image import
+        run: docker run --rm --entrypoint python local/backend-ci-check:latest -c "import main"
 
   deploy:
-    name: 触发 1Panel 部署路径更新
-    needs: publish
+    name: 触发 1Panel 本机构建部署
+    needs: ci
     if: >
       github.event_name != 'pull_request' &&
       github.ref_name == 'master'
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Resolve deploy image source
+      - name: Resolve deploy settings
         id: deploy_config
         env:
-          DEPLOY_REGISTRY_VAR: ${{ vars.DEPLOY_REGISTRY }}
-          DEPLOY_REGISTRY_NAMESPACE_VAR: ${{ vars.DEPLOY_REGISTRY_NAMESPACE }}
-          DEPLOY_IMAGE_NAME_VAR: ${{ vars.DEPLOY_IMAGE_NAME }}
-          DEPLOY_REGISTRY_USERNAME_SECRET: ${{ secrets.DEPLOY_REGISTRY_USERNAME }}
-          DEPLOY_REGISTRY_TOKEN_SECRET: ${{ secrets.DEPLOY_REGISTRY_TOKEN }}
-          LEGACY_PULL_USERNAME: ${{ secrets.GHCR_PULL_USERNAME }}
-          LEGACY_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
-          DEFAULT_REGISTRY: ${{ env.REGISTRY }}
-          DEFAULT_NAMESPACE: ${{ env.REGISTRY_NAMESPACE }}
-          DEFAULT_IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          ONEPANEL_GIT_BRANCH_VAR: ${{ vars.ONEPANEL_GIT_BRANCH }}
         run: |
-          DEPLOY_REGISTRY="${DEPLOY_REGISTRY_VAR:-$DEFAULT_REGISTRY}"
-          DEPLOY_NAMESPACE="${DEPLOY_REGISTRY_NAMESPACE_VAR:-$DEFAULT_NAMESPACE}"
-          DEPLOY_IMAGE_NAME="${DEPLOY_IMAGE_NAME_VAR:-$DEFAULT_IMAGE_NAME}"
-          DEPLOY_USERNAME=""
-          DEPLOY_TOKEN=""
-
-          if [ -n "$DEPLOY_REGISTRY_USERNAME_SECRET" ] && [ -n "$DEPLOY_REGISTRY_TOKEN_SECRET" ]; then
-            DEPLOY_USERNAME="$DEPLOY_REGISTRY_USERNAME_SECRET"
-            DEPLOY_TOKEN="$DEPLOY_REGISTRY_TOKEN_SECRET"
-          elif [ "$DEPLOY_REGISTRY" = "$DEFAULT_REGISTRY" ]; then
-            DEPLOY_USERNAME="$LEGACY_PULL_USERNAME"
-            DEPLOY_TOKEN="$LEGACY_PULL_TOKEN"
-          fi
-
           if [ -z "${{ secrets.ONEPANEL_SSH_HOST }}" ] || \
              [ -z "${{ secrets.ONEPANEL_SSH_USER }}" ] || \
              [ -z "${{ secrets.ONEPANEL_SSH_KEY }}" ] || \
-             [ -z "$DEPLOY_USERNAME" ] || \
-             [ -z "$DEPLOY_TOKEN" ] || \
              [ -z "${{ vars.ONEPANEL_DEPLOY_PATH }}" ]; then
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping backend deploy because 1Panel SSH/deploy registry variables are not fully configured."
+            echo "::notice::Skipping backend deploy because 1Panel SSH/deploy path variables are not fully configured."
             exit 0
           fi
 
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-          echo "deploy_registry=$DEPLOY_REGISTRY" >> "$GITHUB_OUTPUT"
-          echo "deploy_image_repo=$DEPLOY_REGISTRY/$DEPLOY_NAMESPACE/$DEPLOY_IMAGE_NAME" >> "$GITHUB_OUTPUT"
+          DEPLOY_BRANCH="${ONEPANEL_GIT_BRANCH_VAR:-$GITHUB_REF_NAME}"
 
-      - name: Upload deploy artifacts to server
-        if: steps.deploy_config.outputs.ready == 'true'
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.ONEPANEL_SSH_HOST }}
-          username: ${{ secrets.ONEPANEL_SSH_USER }}
-          key: ${{ secrets.ONEPANEL_SSH_KEY }}
-          port: ${{ vars.ONEPANEL_SSH_PORT != '' && vars.ONEPANEL_SSH_PORT || '22' }}
-          source: "deploy/compose/docker-compose.prod.yml,.env.example,deploy/README.md"
-          target: ${{ vars.ONEPANEL_DEPLOY_PATH }}
-          strip_components: 0
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "deploy_branch=$DEPLOY_BRANCH" >> "$GITHUB_OUTPUT"
 
       - name: Update stack through the 1Panel compose path
         if: steps.deploy_config.outputs.ready == 'true'
@@ -174,56 +92,47 @@ jobs:
           username: ${{ secrets.ONEPANEL_SSH_USER }}
           key: ${{ secrets.ONEPANEL_SSH_KEY }}
           port: ${{ vars.ONEPANEL_SSH_PORT != '' && vars.ONEPANEL_SSH_PORT || '22' }}
-          command_timeout: 45m
+          command_timeout: 90m
           script: |
             set -eu
 
             DEPLOY_PATH="${{ vars.ONEPANEL_DEPLOY_PATH }}"
             COMPOSE_FILE="${{ vars.ONEPANEL_COMPOSE_FILE != '' && vars.ONEPANEL_COMPOSE_FILE || 'deploy/compose/docker-compose.prod.yml' }}"
             ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '.env' }}"
-            DEPLOY_REGISTRY="${{ steps.deploy_config.outputs.deploy_registry }}"
-            IMAGE_REPO="${{ steps.deploy_config.outputs.deploy_image_repo }}"
-            IMAGE_TAG="sha-${{ github.sha }}"
-            PULL_RETRY_COUNT="${{ vars.DEPLOY_PULL_RETRY_COUNT != '' && vars.DEPLOY_PULL_RETRY_COUNT || '30' }}"
-            PULL_RETRY_INTERVAL="${{ vars.DEPLOY_PULL_RETRY_INTERVAL != '' && vars.DEPLOY_PULL_RETRY_INTERVAL || '20' }}"
-            DEFAULT_REGISTRY="${{ env.REGISTRY }}"
+            DEPLOY_BRANCH="${{ steps.deploy_config.outputs.deploy_branch }}"
+            REPO_URL="${{ github.server_url }}/${{ github.repository }}.git"
+            AUTH_GIT_USERNAME="${{ secrets.ONEPANEL_GIT_USERNAME }}"
+            AUTH_GIT_TOKEN="${{ secrets.ONEPANEL_GIT_TOKEN }}"
 
-            update_env_var() {
-              key="$1"
-              value="$2"
-              file="$3"
-              mkdir -p "$(dirname "$file")"
-              touch "$file"
-              if grep -q "^${key}=" "$file"; then
-                sed -i.bak "s|^${key}=.*|${key}=${value}|" "$file"
+            auth_repo_url() {
+              if [ -n "$AUTH_GIT_USERNAME" ] && [ -n "$AUTH_GIT_TOKEN" ]; then
+                printf 'https://%s:%s@github.com/%s.git\n' "$AUTH_GIT_USERNAME" "$AUTH_GIT_TOKEN" "${{ github.repository }}"
               else
-                printf '%s=%s\n' "$key" "$value" >> "$file"
+                printf '%s\n' "$REPO_URL"
               fi
             }
 
-            pull_service_with_retry() {
-              service="$1"
-              attempts="$2"
-              interval="$3"
-              current=1
+            mkdir -p "$DEPLOY_PATH"
 
-              while [ "$current" -le "$attempts" ]; do
-                if docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull "$service"; then
-                  return 0
-                fi
+            if [ -d "$DEPLOY_PATH/.git" ]; then
+              cd "$DEPLOY_PATH"
+              git fetch --prune origin "$DEPLOY_BRANCH"
+              if git show-ref --verify --quiet "refs/heads/$DEPLOY_BRANCH"; then
+                git checkout "$DEPLOY_BRANCH"
+              else
+                git checkout -b "$DEPLOY_BRANCH" "origin/$DEPLOY_BRANCH"
+              fi
+              git reset --hard "origin/$DEPLOY_BRANCH"
+            else
+              if [ -n "$(ls -A "$DEPLOY_PATH" 2>/dev/null)" ]; then
+                echo "DEPLOY_PATH exists but is not a git repository: $DEPLOY_PATH"
+                echo "Please clean this directory or initialize it as the backend repository."
+                exit 1
+              fi
 
-                if [ "$current" -eq "$attempts" ]; then
-                  echo "Failed to pull $service after $attempts attempts."
-                  return 1
-                fi
-
-                echo "Pull attempt $current/$attempts failed. Waiting ${interval}s for mirrored image availability."
-                sleep "$interval"
-                current=$((current + 1))
-              done
-            }
-
-            cd "$DEPLOY_PATH"
+              git clone --branch "$DEPLOY_BRANCH" --single-branch "$(auth_repo_url)" "$DEPLOY_PATH"
+              cd "$DEPLOY_PATH"
+            fi
 
             if [ -n "${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}" ]; then
               export COMPOSE_PROJECT_NAME="${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}"
@@ -235,21 +144,5 @@ jobs:
               exit 1
             fi
 
-            if [ -n "${{ secrets.DEPLOY_REGISTRY_USERNAME }}" ] && [ -n "${{ secrets.DEPLOY_REGISTRY_TOKEN }}" ]; then
-              DEPLOY_USERNAME="${{ secrets.DEPLOY_REGISTRY_USERNAME }}"
-              DEPLOY_TOKEN="${{ secrets.DEPLOY_REGISTRY_TOKEN }}"
-            elif [ "$DEPLOY_REGISTRY" = "$DEFAULT_REGISTRY" ]; then
-              DEPLOY_USERNAME="${{ secrets.GHCR_PULL_USERNAME }}"
-              DEPLOY_TOKEN="${{ secrets.GHCR_PULL_TOKEN }}"
-            else
-              echo "Missing deploy registry credentials for $DEPLOY_REGISTRY"
-              exit 1
-            fi
-
-            echo "$DEPLOY_TOKEN" | docker login "$DEPLOY_REGISTRY" -u "$DEPLOY_USERNAME" --password-stdin
-
-            update_env_var "BACKEND_IMAGE" "${IMAGE_REPO}:${IMAGE_TAG}" "$ENV_FILE"
-
-            pull_service_with_retry backend "$PULL_RETRY_COUNT" "$PULL_RETRY_INTERVAL"
+            docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" build backend
             docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d backend
-            docker image prune -f

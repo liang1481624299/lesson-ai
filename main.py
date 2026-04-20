@@ -10,22 +10,38 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from zhipuai import ZhipuAI
-from lib.user_auth import UserAuthManager
-from lib.neo4j_client import neo4j_conn
-from lib.runtime_config import (
-    ensure_directory,
-    get_chroma_persist_dir,
-    get_server_port,
-    get_session_ttl_hours,
-    get_user_auth_db_path,
-    is_chroma_persistent,
-    is_neo4j_required,
-)
-from lib.kg_query import query_knowledge_graph as kg_query
 from neo4j import GraphDatabase
 from pymongo import MongoClient
 from bson.objectid import ObjectId
 from datetime import datetime
+
+try:
+    from lib.user_auth import UserAuthManager
+    from lib.neo4j_client import neo4j_conn
+    from lib.runtime_config import (
+        ensure_directory,
+        get_chroma_persist_dir,
+        get_server_port,
+        get_session_ttl_hours,
+        get_user_auth_db_path,
+        is_chroma_persistent,
+        is_neo4j_required,
+    )
+    from lib.kg_query import query_knowledge_graph as kg_query
+except ModuleNotFoundError:
+    # Backward compatibility for images using the legacy flat module layout.
+    from user_auth import UserAuthManager
+    from neo4j_client import neo4j_conn
+    from runtime_config import (
+        ensure_directory,
+        get_chroma_persist_dir,
+        get_server_port,
+        get_session_ttl_hours,
+        get_user_auth_db_path,
+        is_chroma_persistent,
+        is_neo4j_required,
+    )
+    from kg_query import query_knowledge_graph as kg_query
 
 # 加载环境变量
 load_dotenv()
