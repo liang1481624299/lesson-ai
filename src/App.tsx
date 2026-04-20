@@ -28,7 +28,7 @@ const loadSavedSection = (): NavSection => {
     if (saved === 'cases' || saved === 'prep' || saved === 'my-plans') {
       return saved;
     }
-  } catch {}
+  } catch { /* localStorage not available */ }
   return 'cases';
 };
 
@@ -36,7 +36,7 @@ const loadSavedSection = (): NavSection => {
 const saveActiveSection = (section: NavSection) => {
   try {
     localStorage.setItem('appActiveSection', section);
-  } catch {}
+  } catch { /* localStorage not available */ }
 };
 
 function App() {

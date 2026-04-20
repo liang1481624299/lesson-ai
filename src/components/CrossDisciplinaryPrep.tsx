@@ -44,7 +44,7 @@ const extractAndFixJson = (content: string): any | null => {
     if (jsonMatch) {
       try {
         return JSON.parse(jsonMatch[1]);
-      } catch {}
+      } catch { /* JSON parse failed */ }
     }
 
     // 方法3：尝试找到第一个 { 到最后一个 } 的完整对象
@@ -54,7 +54,7 @@ const extractAndFixJson = (content: string): any | null => {
       const jsonStr = content.slice(firstBrace, lastBrace + 1);
       try {
         return JSON.parse(jsonStr);
-      } catch {}
+      } catch { /* JSON parse failed */ }
     }
 
     // 方法4：尝试找到第一个 [ 到最后一个 ] 的完整数组
@@ -64,7 +64,7 @@ const extractAndFixJson = (content: string): any | null => {
       const jsonStr = content.slice(firstBracket, lastBracket + 1);
       try {
         return JSON.parse(jsonStr);
-      } catch {}
+      } catch { /* JSON parse failed */ }
     }
 
     // 方法5：尝试修复常见的JSON问题
@@ -77,7 +77,7 @@ const extractAndFixJson = (content: string): any | null => {
 
     try {
       return JSON.parse(fixed);
-    } catch {}
+    } catch { /* JSON parse failed */ }
   }
 
   console.error('无法修复JSON:', content.slice(0, 200));
@@ -236,7 +236,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
           // 尝试提取JSON内容
           const extracted = extractJsonFromResponse(output);
           output = JSON.parse(extracted);
-        } catch (parseError) {
+        } catch {
           console.log('JSON解析失败，尝试修复JSON...');
           // 尝试本地修复：提取完整的JSON对象
           const fixedJson = extractAndFixJson(output);

@@ -116,6 +116,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   const [zoom, setZoom] = useState(1);
   const [selectedNode, setSelectedNode] = useState<KnowledgeNode | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [dimensions, setDimensions] = useState({ width, height });
 
   // 验证数据：确保所有link引用的节点都存在
   const nodeMap = new Map(data.nodes.map(n => [n.id, n]));
@@ -137,15 +138,27 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
         height: window.innerHeight - 120,
       };
     }
-    // 尝试获取容器的实际宽度
-    if (containerRef.current) {
-      const containerWidth = containerRef.current.clientWidth;
-      if (containerWidth > 0) {
-        return { width: containerWidth, height };
+    return dimensions;
+  }, [isFullscreen, dimensions]);
+
+  // Update dimensions when container is available
+  useEffect(() => {
+    const updateDimensions = () => {
+      if (containerRef.current) {
+        const containerWidth = containerRef.current.clientWidth;
+        if (containerWidth > 0) {
+          setDimensions({ width: containerWidth, height });
+        }
       }
+    };
+
+    updateDimensions();
+    const observer = new ResizeObserver(updateDimensions);
+    if (containerRef.current) {
+      observer.observe(containerRef.current);
     }
-    return { width, height };
-  }, [isFullscreen, width, height]);
+    return () => observer.disconnect();
+  }, [width, height]);
 
   const initGraph = useCallback(() => {
     if (!svgRef.current || data.nodes.length === 0) return;
@@ -345,7 +358,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
 
       node.attr('transform', (d) => `translate(${d.x || 0},${d.y || 0})`);
     });
-  }, [data, getGraphDimensions, onNodeClick]);
+  }, [data, getGraphDimensions, onNodeClick, validLinks]);
 
   useEffect(() => {
     initGraph();

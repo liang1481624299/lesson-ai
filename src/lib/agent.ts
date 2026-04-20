@@ -39,7 +39,7 @@ export const invokeAgent = async (
     try {
       const jsonStr = extractJsonFromResponse(response);
       parsedData = JSON.parse(jsonStr);
-    } catch (parseError) {
+    } catch {
       // 如果解析失败，返回原始内容
       parsedData = response;
     }
