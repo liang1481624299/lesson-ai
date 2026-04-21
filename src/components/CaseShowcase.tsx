@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import type { TeachingCase, CaseTheme } from '@/types';
-import { caseThemes, teachingCases, updateCase, deleteCase, addComment } from '@/data/cases';
+import { caseThemes } from '@/data/cases';
+import { getSession } from '@/lib/session';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -41,7 +42,7 @@ const iconMap: Record<string, React.ElementType> = {
 };
 
 export const CaseShowcase: React.FC = () => {
-  const [cases, setCases] = useState<TeachingCase[]>(teachingCases);
+  const [cases, setCases] = useState<TeachingCase[]>([]);
   const [themes] = useState<CaseTheme[]>(caseThemes);
   const [selectedTheme, setSelectedTheme] = useState<string>('all');
   const [selectedCase, setSelectedCase] = useState<TeachingCase | null>(null);
@@ -63,6 +64,49 @@ export const CaseShowcase: React.FC = () => {
       reflection: '',
     },
   });
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+
+  // 加载案例数据
+  useEffect(() => {
+    const fetchCases = async () => {
+      try {
+        setIsLoading(true);
+        const response = await fetch('/api/cases');
+        if (!response.ok) {
+          throw new Error('获取案例失败');
+        }
+        const data = await response.json();
+        if (data.success) {
+          setCases(data.cases);
+        }
+      } catch (error) {
+        console.error('加载案例失败:', error);
+        toast.error('加载案例失败，请刷新页面重试');
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchCases();
+  }, []);
+
+  // 加载案例详情
+  const fetchCaseDetail = async (caseId: string) => {
+    try {
+      const response = await fetch(`/api/cases/${caseId}`);
+      if (!response.ok) {
+        throw new Error('获取案例详情失败');
+      }
+      const data = await response.json();
+      if (data.success) {
+        setSelectedCase(data.case);
+      }
+    } catch (error) {
+      console.error('加载案例详情失败:', error);
+      toast.error('加载案例详情失败');
+    }
+  };
 
   // 过滤案例
   const filteredCases = cases.filter(c => {
@@ -79,86 +123,188 @@ export const CaseShowcase: React.FC = () => {
   };
 
   // 保存编辑
-  const handleSaveEdit = () => {
+  const handleSaveEdit = async () => {
     if (editedCase) {
-      updateCase(editedCase);
-      setCases([...cases.map(c => c.id === editedCase.id ? editedCase : c)]);
-      setSelectedCase(editedCase);
-      setIsEditing(false);
-      toast.success('案例已保存');
+      try {
+        setIsSaving(true);
+        const session = getSession();
+        if (!session) {
+          throw new Error('用户未登录');
+        }
+
+        const response = await fetch(`/api/cases/${editedCase.id}?session_id=${session.sessionId}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            title: editedCase.title,
+            grade: editedCase.grade,
+            subjects: editedCase.subjects,
+            content: editedCase.content,
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error('保存失败');
+        }
+
+        const data = await response.json();
+        if (data.success) {
+          setCases([...cases.map(c => c.id === editedCase.id ? editedCase : c)]);
+          setSelectedCase(editedCase);
+          setIsEditing(false);
+          toast.success('案例已保存');
+        }
+      } catch (error) {
+        console.error('保存案例失败:', error);
+        toast.error('保存失败，请稍后重试');
+      } finally {
+        setIsSaving(false);
+      }
     }
   };
 
   // 删除案例
-  const handleDeleteCase = (caseId: string) => {
+  const handleDeleteCase = async (caseId: string) => {
     if (confirm('确定要删除这个案例吗？')) {
-      deleteCase(caseId);
-      setCases(cases.filter(c => c.id !== caseId));
-      setSelectedCase(null);
-      toast.success('案例已删除');
+      try {
+        setIsSaving(true);
+        const session = getSession();
+        if (!session) {
+          throw new Error('用户未登录');
+        }
+
+        const response = await fetch(`/api/cases/${caseId}?session_id=${session.sessionId}`, {
+          method: 'DELETE',
+        });
+
+        if (!response.ok) {
+          throw new Error('删除失败');
+        }
+
+        const data = await response.json();
+        if (data.success) {
+          setCases(cases.filter(c => c.id !== caseId));
+          setSelectedCase(null);
+          toast.success('案例已删除');
+        }
+      } catch (error) {
+        console.error('删除案例失败:', error);
+        toast.error('删除失败，请稍后重试');
+      } finally {
+        setIsSaving(false);
+      }
     }
   };
 
   // 添加评论
-  const handleAddComment = () => {
+  const handleAddComment = async () => {
     if (selectedCase && newComment.trim()) {
-      const comment = {
-        id: `c-${Date.now()}`,
-        author: '张老师',
-        content: newComment,
-        createdAt: new Date().toISOString(),
-      };
-      addComment(selectedCase.id, comment);
-      const updatedCase = { ...selectedCase, comments: [...selectedCase.comments, comment] };
-      setSelectedCase(updatedCase);
-      setCases(cases.map(c => c.id === selectedCase.id ? updatedCase : c));
-      setNewComment('');
-      toast.success('评论已添加');
+      try {
+        const response = await fetch(`/api/cases/${selectedCase.id}/comments`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            author: '张老师',
+            content: newComment,
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error('添加评论失败');
+        }
+
+        const data = await response.json();
+        if (data.success) {
+          const updatedCase = { ...selectedCase, comments: [...(selectedCase.comments || []), data.comment] };
+          setSelectedCase(updatedCase);
+          setCases(cases.map(c => c.id === selectedCase.id ? updatedCase : c));
+          setNewComment('');
+          toast.success('评论已添加');
+        }
+      } catch (error) {
+        console.error('添加评论失败:', error);
+        toast.error('添加评论失败，请稍后重试');
+      }
     }
   };
 
   // 添加新案例
-  const handleAddCase = () => {
+  const handleAddCase = async () => {
     if (newCase.title && newCase.content?.background) {
-      const caseToAdd: TeachingCase = {
-        id: `case-${Date.now()}`,
-        themeId: newCase.themeId || 'car',
-        title: newCase.title,
-        grade: newCase.grade || '小学',
-        subjects: newCase.subjects || ['科学'],
-        content: {
-          background: newCase.content.background || '',
-          objectives: newCase.content.objectives || [],
-          activities: newCase.content.activities || [],
-          resources: newCase.content.resources || [],
-          evaluation: newCase.content.evaluation || '',
-          reflection: newCase.content.reflection || '',
-        },
-        author: '张老师',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        views: 0,
-        likes: 0,
-        comments: [],
-      };
-      // 添加到案例列表
-      teachingCases.push(caseToAdd);
-      setCases([...cases, caseToAdd]);
-      setIsAddDialogOpen(false);
-      setNewCase({
-        themeId: 'car',
-        grade: '小学',
-        subjects: [],
-        content: {
-          background: '',
-          objectives: [],
-          activities: [],
-          resources: [],
-          evaluation: '',
-          reflection: '',
-        },
-      });
-      toast.success('案例已添加');
+      try {
+        setIsSaving(true);
+        const session = getSession();
+        if (!session) {
+          throw new Error('用户未登录');
+        }
+
+        const caseToAdd = {
+          id: `case-${Date.now()}`,
+          themeId: newCase.themeId || 'car',
+          title: newCase.title,
+          grade: newCase.grade || '小学',
+          subjects: newCase.subjects || ['科学'],
+          content: {
+            background: newCase.content.background || '',
+            objectives: newCase.content.objectives || [],
+            activities: newCase.content.activities || [],
+            resources: newCase.content.resources || [],
+            evaluation: newCase.content.evaluation || '',
+            reflection: newCase.content.reflection || '',
+          },
+          author: '张老师',
+        };
+
+        const response = await fetch(`/api/cases?session_id=${session.sessionId}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(caseToAdd),
+        });
+
+        if (!response.ok) {
+          throw new Error('添加案例失败');
+        }
+
+        const data = await response.json();
+        if (data.success) {
+          // 添加到本地状态
+          const newCaseWithDetails = {
+            ...caseToAdd,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            views: 0,
+            likes: 0,
+            comments: [],
+          };
+          setCases([...cases, newCaseWithDetails as TeachingCase]);
+          setIsAddDialogOpen(false);
+          setNewCase({
+            themeId: 'car',
+            grade: '小学',
+            subjects: [],
+            content: {
+              background: '',
+              objectives: [],
+              activities: [],
+              resources: [],
+              evaluation: '',
+              reflection: '',
+            },
+          });
+          toast.success('案例已添加');
+        }
+      } catch (error) {
+        console.error('添加案例失败:', error);
+        toast.error('添加案例失败，请稍后重试');
+      } finally {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -265,15 +411,30 @@ export const CaseShowcase: React.FC = () => {
 
         <TabsContent value={selectedTheme} className="mt-4">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredCases.map(caseItem => {
+            {isLoading ? (
+              Array.from({ length: 6 }).map((_, index) => (
+                <Card key={index} className="animate-pulse">
+                  <CardHeader>
+                    <Badge className="bg-slate-200" />
+                    <CardTitle className="h-6 bg-slate-200 rounded w-3/4" />
+                  </CardHeader>
+                  <CardContent>
+                    <div className="flex gap-1 mb-3">
+                      <Badge className="bg-slate-200" />
+                      <Badge className="bg-slate-200" />
+                    </div>
+                    <div className="h-20 bg-slate-200 rounded" />
+                  </CardContent>
+                </Card>
+              ))
+            ) : filteredCases.map(caseItem => {
               const theme = themes.find(t => t.id === caseItem.themeId);
               return (
                 <Card 
                   key={caseItem.id} 
                   className="cursor-pointer hover:shadow-lg transition-shadow"
                   onClick={() => {
-                    setSelectedCase(caseItem);
-                    setEditedCase(caseItem);
+                    fetchCaseDetail(caseItem.id);
                     setIsEditing(false);
                   }}
                 >
@@ -319,7 +480,8 @@ export const CaseShowcase: React.FC = () => {
                   </CardContent>
                 </Card>
               );
-            })}
+            })
+            }
           </div>
         </TabsContent>
       </Tabs>
@@ -341,9 +503,18 @@ export const CaseShowcase: React.FC = () => {
               <X className="w-4 h-4 mr-2" />
               取消
             </Button>
-            <Button onClick={handleSaveEdit} className="w-full sm:w-auto">
-              <Save className="w-4 h-4 mr-2" />
-              保存
+            <Button onClick={handleSaveEdit} disabled={isSaving} className="w-full sm:w-auto">
+              {isSaving ? (
+                <>
+                  <div className="w-4 h-4 mr-2 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  保存中...
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4 mr-2" />
+                  保存
+                </>
+              )}
             </Button>
           </div>
         </div>
