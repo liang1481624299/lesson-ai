@@ -25,134 +25,70 @@ import {
 import { toast } from 'sonner';
 import { KnowledgeGraph as KnowledgeGraphComponent } from './KnowledgeGraph';
 import { getSession } from '@/lib/session';
-
-const mockCarKnowledgeGraph: KnowledgeGraph = {
-  nodes: [
-    { id: 'car', label: '汽车', type: 'concept', subject: '通用技术' },
-    { id: 'energy', label: '能量', type: 'concept', subject: '物理' },
-    { id: 'motion', label: '运动', type: 'concept', subject: '物理' },
-    { id: 'physics', label: '物理学', type: 'standard', subject: '物理' },
-    { id: 'math', label: '数学', type: 'standard', subject: '数学' },
-  ],
-  links: [
-    { id: 'link-1', source: 'car', target: 'energy', type: 'related' },
-    { id: 'link-2', source: 'car', target: 'motion', type: 'related' },
-    { id: 'link-3', source: 'energy', target: 'physics', type: 'leads_to' },
-    { id: 'link-4', source: 'motion', target: 'physics', type: 'leads_to' },
-    { id: 'link-5', source: 'motion', target: 'math', type: 'leads_to' },
-  ],
-};
-
-// 智能体提示词模板
-const AGENT_PROMPTS = {
-  navigator: (topic: string) => `你是智识导航员，负责科研转化与知识解构。请基于以下备课主题生成：\n\n主题：${topic}\n\n**小类学科限制：**\n- 小学阶段只能出现以下学科：语文、数学、语文·书法练习指导、英语、道德与法治、艺术·音乐、艺术·美术、体育与健康、艺术·舞蹈/影视/戏剧、科学、劳动与技术\n- 初中阶段只能出现以下学科：语文、数学、体育与健康、艺术·美术、化学、生物、历史、地理、艺术·音乐、英语、道德与法治、物理、劳动与技术、信息技术、艺术·舞蹈/影视/戏剧\n- 高中阶段只能出现以下学科：语文、音乐、数学、美术、英语、思想政治、艺术、物理、化学、生物学、历史、地理、体育与健康、信息技术、通用技术\n\n生成的知识图谱至少有10个节点，涵盖所有类型和所有大类学科\n\n请输出以下内容，格式为JSON：\n{\n  "drivingQuestion": "驱动性问题",\n  "gradeSuggestions": {"小学": "小学学段建议", "初中": "初中学段建议", "高中": "高中学段建议"},\n  "keyConcepts": ["关键概念1", "关键概念2"],\n  "subjectConnections": [{"subject": "小类学科", "concepts": ["概念1", "概念2"]}],\n  "knowledgeGraph": {"nodes": [{"id": "节点ID", "label": "节点名称", "type": "类型(concept/skill/standard/objective/core/subject)", "subject": "大类学科(物理/数学/化学/生物/地理/信息技术/通用技术/美术/音乐/体育/历史/科学)", "desc": "简短描述"}], "links": [{"source": "源节点ID", "target": "目标节点ID", "label": "关键连结"}]}\n}`,
-
-  designer: (topic: string, navigatorOutput: any) => `你是课程设计师，负责项目式学习架构。请基于以下信息设计教学方案：\n\n主题：${topic}\n驱动性问题：${navigatorOutput?.drivingQuestion || ''}\n关键概念：${navigatorOutput?.keyConcepts?.join(', ') || ''}\n学科关联：${JSON.stringify(navigatorOutput?.subjectConnections || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "objectives": [{"id": "目标ID", "subject": "学科", "grade": "学段", "content": "目标内容", "dimension": "维度"}],\n  "activitySequence": [{"phase": "阶段", "name": "活动名称", "duration": 时长, "objectives": ["目标ID"], "resources": ["资源"]}],\n  "resources": [{"id": "资源ID", "name": "资源名称", "type": "类型", "source": "来源", "description": "描述"}]\n}`,
-
-  collaborator: (topic: string, designerOutput: any) => `你是协作导师，负责反思性实践引导。请基于以下教学设计方案生成：\n\n主题：${topic}\n学习目标：${JSON.stringify(designerOutput?.objectives || [])}\n教学活动：${JSON.stringify(designerOutput?.activitySequence || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "questions": ["问题1", "问题2"],\n  "alternatives": ["替代方案1", "替代方案2"],\n  "cognitiveConflicts": ["认知冲突1", "认知冲突2"]\n}`,
-
-  evaluator: (topic: string, designerOutput: any) => `你是评估分析员，负责表现性评价设计。请基于以下教学设计方案生成评价方案：\n\n主题：${topic}\n学习目标：${JSON.stringify(designerOutput?.objectives || [])}\n教学活动：${JSON.stringify(designerOutput?.activitySequence || [])}\n\n请输出以下内容，格式为JSON：\n{\n  "dimensionMapping": [{"dimension": "维度", "objectives": ["目标ID"], "weight": 权重}],\n  "rubrics": [{"id": "量规ID", "dimensionId": "维度ID", "levels": [{"level": "等级", "description": "描述", "criteria": "标准"}]}],\n  "evidenceCollection": ["证据1", "证据2"]\n}`,
-
-  collaboratorReply: (topic: string, designerOutput: any, userInput: string) => `你是协作导师，请基于以下教学设计方案：\n\n主题：${topic}\n学习目标：${JSON.stringify(designerOutput?.objectives || [])}\n教学活动：${JSON.stringify(designerOutput?.activitySequence || [])}\n\n用简洁的方式（一句话）对用户的反馈进行回应。用户说："${userInput}"。直接给出你的想法或建议，不要太正式。`,
-};
+import { invokeAgent, invokeNavigatorWithKG, savePrepPlan, updatePrepPlan, type AgentType } from '@/lib/agent';
+import { extractJsonFromResponse } from '@/lib/chat';
 
 // 默认回复模板
 const DEFAULT_REPLIES = {
   collaborator: `嗯，这个想法不错。我们可以试试在教学活动中加入这个思路。`,
 };
 
-// Mock 数据
-const MOCK_DATA: Record<string, any> = {
-  navigator: {
-    drivingQuestion: '如何设计一辆既节能又高效的新能源汽车？',
-    knowledgeGraph: mockCarKnowledgeGraph as KnowledgeGraph,
-    gradeSuggestions: {
-      '小学': '通过简单模型了解汽车基本构造，培养科学兴趣',
-      '初中': '探究汽车运动原理，理解能量转化，学习基础编程',
-      '高中': '深入分析汽车动力学，进行工程设计和数学建模'
-    },
-    keyConcepts: ['能量转化', '运动定律', '工程设计', '数据分析'],
-    subjectConnections: [
-      { subject: '物理', concepts: ['牛顿定律', '功和功率', '能量守恒'] },
-      { subject: '数学', concepts: ['函数关系', '数据分析', '数学建模'] },
-      { subject: '信息技术', concepts: ['编程控制', '传感器应用'] },
-      { subject: '通用技术', concepts: ['工程设计', '产品制作'] },
-    ]
-  },
-  designer: {
-    objectives: [
-      { id: 'o1', subject: '物理', grade: '高中', content: '理解牛顿运动定律在汽车运动中的应用', dimension: '知识' },
-      { id: 'o2', subject: '物理', grade: '高中', content: '能够分析汽车的能量转化过程', dimension: '能力' },
-      { id: 'o3', subject: '数学', grade: '高中', content: '建立汽车运动的数学模型', dimension: '能力' },
-      { id: 'o4', subject: '信息技术', grade: '高中', content: '编写程序控制智能小车', dimension: '能力' },
-      { id: 'o5', subject: '通用技术', grade: '高中', content: '按照工程设计流程完成汽车模型制作', dimension: '素养' },
-    ],
-    activitySequence: [
-      { phase: '导入', name: '汽车发展历史探究', duration: 40, objectives: ['o1'], resources: ['视频资料'] },
-      { phase: '探究', name: '汽车运动原理实验', duration: 80, objectives: ['o1', 'o2'], resources: ['实验器材'] },
-      { phase: '实践', name: '智能小车设计与制作', duration: 120, objectives: ['o3', 'o4', 'o5'], resources: ['制作套件'] },
-      { phase: '总结', name: '成果展示与评价', duration: 40, objectives: ['o5'], resources: ['评价量规'] },
-    ],
-    resources: [
-      { id: 'r1', name: '国家中小学智慧教育平台-物理课程', type: '平台', source: '国家平台', description: '牛顿运动定律相关课程资源' },
-      { id: 'r2', name: 'Arduino编程入门', type: '文档', source: '开源社区', description: 'Arduino基础编程教程' },
-      { id: 'r3', name: '新能源汽车科普视频', type: '视频', source: 'B站', description: '介绍新能源汽车原理' },
-    ]
-  },
-  collaborator: {
-    questions: [
-      '如果学生已经学过牛顿定律，如何设计更有挑战性的活动？',
-      '如何平衡理论学习和实践操作的时间分配？',
-      '对于基础较弱的学生，可以提供哪些支持？'
-    ],
-    alternatives: [
-      '可以引入真实汽车数据，进行更复杂的数学建模',
-      '可以增加小组竞赛环节，提高学生参与度',
-      '可以邀请工程师进行线上讲座，增强真实感'
-    ],
-    cognitiveConflicts: [
-      '学生可能认为速度大的汽车一定功率大，如何引导他们理解功率与速度、力的关系？',
-      '学生可能混淆能量守恒与能量转化效率的概念'
-    ]
-  },
-  evaluator: {
-    dimensionMapping: [
-      { dimension: '物理观念', objectives: ['o1', 'o2'], weight: 0.25 },
-      { dimension: '科学思维', objectives: ['o3'], weight: 0.25 },
-      { dimension: '科学探究', objectives: ['o4'], weight: 0.25 },
-      { dimension: '工程实践', objectives: ['o5'], weight: 0.25 },
-    ],
-    rubrics: [
-      {
-        id: 'r1',
-        dimensionId: '物理观念',
-        levels: [
-          { level: '优秀', description: '能够准确运用物理概念分析汽车运动', criteria: '分析全面，计算准确' },
-          { level: '良好', description: '基本理解物理概念，分析有少量错误', criteria: '分析基本正确' },
-          { level: '合格', description: '理解部分概念，需要提示', criteria: '能完成简单分析' },
-          { level: '待改进', description: '概念理解不清，无法正确分析', criteria: '需要大量帮助' },
-        ]
-      },
-      {
-        id: 'r2',
-        dimensionId: '工程实践',
-        levels: [
-          { level: '优秀', description: '独立完成设计制作，作品功能完善', criteria: '作品优秀，有创新' },
-          { level: '良好', description: '基本完成制作，作品功能正常', criteria: '作品完整' },
-          { level: '合格', description: '在帮助下完成制作', criteria: '作品基本可用' },
-          { level: '待改进', description: '无法完成基本制作', criteria: '需要重新学习' },
-        ]
-      }
-    ],
-    evidenceCollection: [
-      '实验报告（过程记录、数据分析）',
-      '设计图纸和制作日志',
-      '程序代码和测试视频',
-      '小组互评和自评表',
-      '最终作品展示和答辩'
-    ]
+// 从不完整的JSON字符串中提取并修复JSON对象
+const extractAndFixJson = (content: string): any | null => {
+  try {
+    // 方法1：尝试直接解析
+    return JSON.parse(content);
+  } catch {
+    // 方法2：尝试匹配 ```json...``` 代码块
+    const jsonMatch = content.match(/```json\s*([\s\S]*?)\s*```/);
+    if (jsonMatch) {
+      try {
+        return JSON.parse(jsonMatch[1]);
+      } catch { /* JSON parse failed */ }
+    }
+
+    // 方法3：尝试找到第一个 { 到最后一个 } 的完整对象
+    const firstBrace = content.indexOf('{');
+    const lastBrace = content.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
+      const jsonStr = content.slice(firstBrace, lastBrace + 1);
+      try {
+        return JSON.parse(jsonStr);
+      } catch { /* JSON parse failed */ }
+    }
+
+    // 方法4：尝试找到第一个 [ 到最后一个 ] 的完整数组
+    const firstBracket = content.indexOf('[');
+    const lastBracket = content.lastIndexOf(']');
+    if (firstBracket !== -1 && lastBracket !== -1 && lastBracket > firstBracket) {
+      const jsonStr = content.slice(firstBracket, lastBracket + 1);
+      try {
+        return JSON.parse(jsonStr);
+      } catch { /* JSON parse failed */ }
+    }
+
+    // 方法5：尝试修复常见的JSON问题
+    const fixed = content
+      .replace(/,\s*}/g, '}')  // 移除尾随逗号
+      .replace(/,\s*]/g, ']')
+      .replace(/'/g, '"')      // 单引号改双引号
+      .replace(/(\w+):/g, '"$1":')  // 添加引号到键名
+      .replace(/: "([^"]*)"([^,"\s]*)/g, ': "$1$2"'); // 修复值中的引号
+
+    try {
+      return JSON.parse(fixed);
+    } catch { /* JSON parse failed */ }
   }
+
+  console.error('无法修复JSON:', content.slice(0, 200));
+  return null;
 };
+
+// 智能体提示词模板现在由agentService处理
+// 默认回复模板现在由agentService处理
+
+
+// 移除模拟数据，现在使用真实API调用
 
 // 从localStorage加载状态
 type PrepState = {
@@ -207,10 +143,10 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
   const [finalDesign, setFinalDesign] = useState<TeachingDesign | null>(loadState().finalDesign);
   const [isSaving, setIsSaving] = useState(false);
   const [planId, setPlanId] = useState<string | undefined>(prepPlanId);
-  
+
   // 用于跟踪当前正在进行的API请求
   const abortControllerRef = useRef<AbortController | null>(null);
-  
+
   // 保存状态到localStorage
   useEffect(() => {
     saveState({
@@ -222,7 +158,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
       finalDesign,
     });
   }, [currentStep, topic, agentOutputs, feedback, collaboratorMessages, finalDesign]);
-  
+
   // 重新备课函数
   const handleRestartPrep = useCallback(() => {
     // 取消当前正在进行的API请求
@@ -230,7 +166,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
-    
+
     // 重置所有状态
     setCurrentStep('start');
     setTopic('');
@@ -263,75 +199,56 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
     simulateAgentOutput('navigator');
   };
 
-  // 提取Markdown代码块中的内容
-  const extractCodeBlock = (content: string): string => {
-    // 匹配Markdown代码块，如 ```json ... ```
-    const codeBlockRegex = /```[\s\S]*?\n([\s\S]*?)\n```/;
-    const match = content.match(codeBlockRegex);
-    if (match && match[1]) {
-      console.log('提取到Markdown代码块内容');
-      return match[1].trim();
-    }
-    return content;
-  };
-
-  // 调用后端API获取智能体输出
+  // 调用AI智能体API（兼容旧API名称）
   const simulateAgentOutput = async (agentId: string) => {
     setIsProcessing(true);
-    
+
     // 创建新的AbortController
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
 
     try {
-      let prompt = '';
-      switch (agentId) {
-        case 'navigator':
-          prompt = AGENT_PROMPTS.navigator(topic);
-          break;
-        case 'designer':
-          prompt = AGENT_PROMPTS.designer(topic, agentOutputs.navigator);
-          break;
-        case 'collaborator':
-          prompt = AGENT_PROMPTS.collaborator(topic, agentOutputs.designer);
-          break;
-        case 'evaluator':
-          prompt = AGENT_PROMPTS.evaluator(topic, agentOutputs.designer);
-          break;
+      // 根据agentId确定context
+      let context: any;
+      if (agentId === 'designer') {
+        context = agentOutputs.navigator;
+      } else if (agentId === 'collaborator' || agentId === 'evaluator') {
+        context = agentOutputs.designer;
       }
 
-      // 调用后端API
-      const backendURL = '/api/chat';
-      const response = await fetch(backendURL, {
-        method: 'post',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          message: prompt,
-          model: 'glm-4',
-          stream: false,
-        }),
-        signal: abortController.signal, // 添加信号
-      });
-
-      if (!response.ok) {
-        throw new Error('API请求失败');
+      // 对navigator使用带知识图谱查询的流程
+      let response: any;
+      if (agentId === 'navigator') {
+        response = await invokeNavigatorWithKG(topic);
+      } else {
+        response = await invokeAgent(agentId as AgentType, topic, context);
       }
 
-      const data = await response.json();
-      const content = extractCodeBlock(data.content || '');
-      let output: any;
-
-      try {
-        output = JSON.parse(content);
-        console.log(`成功解析${agentId}的JSON响应`);
-      } catch (parseError) {
-        console.error('JSON解析失败:', parseError);
-        console.error('原始响应内容:', content);
-        throw new Error('API返回的数据格式不正确');
+      if (!response.success) {
+        throw new Error(response.error || 'API请求失败');
       }
 
+      let output: any = response.data;
+
+      // 处理特殊情况：如果是字符串且看起来像JSON，尝试解析
+      if (typeof output === 'string') {
+        try {
+          // 尝试提取JSON内容
+          const extracted = extractJsonFromResponse(output);
+          output = JSON.parse(extracted);
+        } catch {
+          console.log('JSON解析失败，尝试修复JSON...');
+          // 尝试本地修复：提取完整的JSON对象
+          const fixedJson = extractAndFixJson(output);
+          if (fixedJson) {
+            output = fixedJson;
+          } else {
+            throw new Error('API返回的数据格式不正确');
+          }
+        }
+      }
+
+      // 为navigator智能体特别处理knowledgeGraph
       if (agentId === 'navigator' && output.knowledgeGraph) {
         output.knowledgeGraph = output.knowledgeGraph as KnowledgeGraph;
       }
@@ -342,11 +259,6 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
       if (error instanceof Error && error.name !== 'AbortError') {
         console.error('API调用失败:', error);
         toast.error('智能体分析失败，请稍后重试');
-        // 失败时使用模拟数据作为备用
-        const mockKey = agentId as keyof typeof MOCK_DATA;
-        if (MOCK_DATA[mockKey]) {
-          setAgentOutputs(prev => ({ ...prev, [agentId]: MOCK_DATA[mockKey] }));
-        }
       }
     } finally {
       // 只有当当前控制器与我们创建的控制器相同时才设置isProcessing为false
@@ -368,32 +280,15 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
 
     if (agentId === 'collaborator') {
       setIsProcessing(true);
-      
+
       // 创建新的AbortController
       const abortController = new AbortController();
       abortControllerRef.current = abortController;
 
       try {
-        const prompt = AGENT_PROMPTS.collaboratorReply(topic, agentOutputs.designer, fb);
-        const response = await fetch('/api/chat', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            message: prompt,
-            model: 'glm-4',
-            stream: false,
-          }),
-          signal: abortController.signal, // 添加信号
-        });
-
-        if (!response.ok) {
-          throw new Error('API请求失败');
-        }
-
-        const data = await response.json();
-        const replyContent = data.content || DEFAULT_REPLIES.collaborator;
+        // 使用新的agentService
+        const response = await invokeAgent('collaboratorChat', topic, agentOutputs.designer, fb);
+        const replyContent = response.success ? (response.data || DEFAULT_REPLIES.collaborator) : DEFAULT_REPLIES.collaborator;
 
         const reply: AgentMessage = {
           id: `msg-${Date.now()}-reply`,
@@ -516,32 +411,15 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
         current_step: currentStep
       };
 
-      let response;
+      let result;
       if (planId) {
         // 更新已存在的方案
-        response = await fetch(`/api/plans/${planId}?session_id=${session.sessionId}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(prepPlanData),
-        });
+        result = await updatePrepPlan(planId, prepPlanData, session.sessionId);
       } else {
         // 创建新方案
-        response = await fetch(`/api/plans?session_id=${session.sessionId}`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(prepPlanData),
-        });
+        result = await savePrepPlan(prepPlanData, session.sessionId);
       }
 
-      if (!response.ok) {
-        throw new Error('保存失败');
-      }
-
-      const result = await response.json();
       if (result.success) {
         // 保存成功后，记录返回的方案ID（如果是新创建的）
         if (!planId && result.planId) {
@@ -604,9 +482,9 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
         </div>
         {currentStep !== 'start' && (
           <div className="flex justify-end mt-4 gap-2">
-            <Button 
-              variant="outline" 
-              size="sm" 
+            <Button
+              variant="outline"
+              size="sm"
               onClick={handleSavePrepPlan}
               disabled={isSaving}
             >
@@ -622,9 +500,9 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
                 </>
               )}
             </Button>
-            <Button 
-              variant="outline" 
-              size="sm" 
+            <Button
+              variant="outline"
+              size="sm"
               onClick={handleRestartPrep}
             >
               <RotateCcw className="w-4 h-4 mr-2" />
@@ -728,10 +606,10 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
                   知识图谱
                 </h4>
                 <div className="bg-slate-50 p-4 rounded-lg border border-slate-200">
-                  <KnowledgeGraphComponent 
-                    data={output.knowledgeGraph} 
-                    width={800} 
-                    height={400} 
+                  <KnowledgeGraphComponent
+                    data={output.knowledgeGraph}
+                    width={800}
+                    height={400}
                   />
                 </div>
               </div>
@@ -1077,7 +955,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
                 <Award className="w-4 h-4 text-amber-500" />
                 素养映射
               </h4>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {output.dimensionMapping.map((dim: any, i: number) => (
                   <Card key={i}>
                     <CardContent className="py-1">

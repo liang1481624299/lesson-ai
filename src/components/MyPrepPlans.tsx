@@ -74,12 +74,14 @@ const handleContinuePrep = (plan: PrepPlan) => {
       collaboratorMessages: plan.content?.conversationHistory || [],
       finalDesign: plan.content?.finalDesign || null,
     };
-    
+
     localStorage.setItem('crossDisciplinaryPrepState', JSON.stringify(prepState));
-    
+
+    localStorage.setItem('appActiveSection', 'prep');
+
     // 保存侧边栏收起标志
     localStorage.setItem('collapseSidebar', 'true');
-    
+
     // 跳转到备课页面并传递方案ID
     window.location.href = `/prep?planId=${plan._id}`;
   } catch (error) {
@@ -96,7 +98,7 @@ const handleExportPlan = (plan: PrepPlan) => {
     const navigatorOutput = plan.content?.agentOutputs?.navigator;
     const collaboratorOutput = plan.content?.agentOutputs?.collaborator;
     const evaluatorOutput = plan.content?.agentOutputs?.evaluator;
-    
+
     const htmlContent = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -150,7 +152,7 @@ const handleExportPlan = (plan: PrepPlan) => {
         <p>✅ 状态：已完成</p>
       </div>
     </div>
-    
+
     <div class="content">
       ${navigatorOutput?.drivingQuestion ? `
       <div class="section">
@@ -160,11 +162,11 @@ const handleExportPlan = (plan: PrepPlan) => {
         </div>
       </div>
       ` : ''}
-      
+
       ${finalDesign ? `
       <div class="section">
         <h2>📋 教学设计方案</h2>
-        
+
         ${finalDesign.objectives && finalDesign.objectives.length > 0 ? `
         <h3 style="color: #333; margin-bottom: 15px;">🎯 学习目标</h3>
         <div class="objectives-grid">
@@ -176,7 +178,7 @@ const handleExportPlan = (plan: PrepPlan) => {
           `).join('')}
         </div>
         ` : ''}
-        
+
         ${finalDesign.activitySequence && finalDesign.activitySequence.length > 0 ? `
         <h3 style="color: #333; margin: 25px 0 15px;">🚀 教学活动</h3>
         <div class="activities-list">
@@ -191,7 +193,7 @@ const handleExportPlan = (plan: PrepPlan) => {
           `).join('')}
         </div>
         ` : ''}
-        
+
         ${finalDesign.resources && finalDesign.resources.length > 0 ? `
         <div class="info-card" style="margin-top: 20px; background: linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 100%);">
           <h3>📚 教学资源</h3>
@@ -200,7 +202,7 @@ const handleExportPlan = (plan: PrepPlan) => {
         ` : ''}
       </div>
       ` : ''}
-      
+
       ${collaboratorOutput ? `
       <div class="section">
         <h2>💭 协作建议</h2>
@@ -220,18 +222,18 @@ const handleExportPlan = (plan: PrepPlan) => {
         </div>
       </div>
       ` : ''}
-      
+
       ${evaluatorOutput ? `
       <div class="section">
         <h2>📊 评价方案</h2>
-        
+
         ${evaluatorOutput.dimensionMapping && evaluatorOutput.dimensionMapping.length > 0 ? `
         <div class="info-card">
           <h3>📐 评价维度</h3>
           <p>${evaluatorOutput.dimensionMapping.map((d: any) => `${d.dimension} (权重: ${Math.round((d.weight || 0) * 100)}%)`).join('、')}</p>
         </div>
         ` : ''}
-        
+
         ${evaluatorOutput.rubrics && evaluatorOutput.rubrics.length > 0 ? `
         <h3 style="color: #333; margin-bottom: 15px;">📏 评价量规</h3>
         <div class="rubrics-grid">
@@ -247,7 +249,7 @@ const handleExportPlan = (plan: PrepPlan) => {
           `).join('')}
         </div>
         ` : ''}
-        
+
         ${evaluatorOutput.evidenceCollection && evaluatorOutput.evidenceCollection.length > 0 ? `
         <div class="evidence-section">
           <h3>📋 证据收集</h3>
@@ -257,26 +259,26 @@ const handleExportPlan = (plan: PrepPlan) => {
       </div>
       ` : ''}
     </div>
-    
+
     <div class="footer">
       <p>该备课方案由跨学科备课系统生成 | 导出时间：${new Date().toLocaleString('zh-CN')}</p>
     </div>
   </div>
 </body>
 </html>`;
-    
+
     const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
     link.download = `${plan.title || '备课方案'}_${new Date().toISOString().split('T')[0]}.html`;
-    
+
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    
+
     URL.revokeObjectURL(url);
-    
+
     toast.success('备课方案导出成功');
   } catch (error) {
     console.error('导出备课方案失败:', error);
@@ -371,7 +373,7 @@ export const MyPrepPlans: React.FC = () => {
       const navigatorOutput = plan.content?.agentOutputs?.navigator;
       const collaboratorOutput = plan.content?.agentOutputs?.collaborator;
       const evaluatorOutput = plan.content?.agentOutputs?.evaluator;
-      
+
       const htmlContent = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -425,7 +427,7 @@ export const MyPrepPlans: React.FC = () => {
         <p>✅ 状态：已完成</p>
       </div>
     </div>
-    
+
     <div class="content">
       ${navigatorOutput?.drivingQuestion ? `
       <div class="section">
@@ -435,11 +437,11 @@ export const MyPrepPlans: React.FC = () => {
         </div>
       </div>
       ` : ''}
-      
+
       ${finalDesign ? `
       <div class="section">
         <h2>📋 教学设计方案</h2>
-        
+
         ${finalDesign.objectives && finalDesign.objectives.length > 0 ? `
         <h3 style="color: #333; margin-bottom: 15px;">🎯 学习目标</h3>
         <div class="objectives-grid">
@@ -451,7 +453,7 @@ export const MyPrepPlans: React.FC = () => {
           `).join('')}
         </div>
         ` : ''}
-        
+
         ${finalDesign.activities && finalDesign.activities.length > 0 ? `
         <h3 style="color: #333; margin: 25px 0 15px;">🚀 教学活动</h3>
         <div class="activities-list">
@@ -466,7 +468,7 @@ export const MyPrepPlans: React.FC = () => {
           `).join('')}
         </div>
         ` : ''}
-        
+
         ${finalDesign.resources && finalDesign.resources.length > 0 ? `
         <div class="info-card" style="margin-top: 20px; background: linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 100%);">
           <h3>📚 教学资源</h3>
@@ -475,7 +477,7 @@ export const MyPrepPlans: React.FC = () => {
         ` : ''}
       </div>
       ` : ''}
-      
+
       ${collaboratorOutput ? `
       <div class="section">
         <h2>💭 协作建议</h2>
@@ -495,18 +497,18 @@ export const MyPrepPlans: React.FC = () => {
         </div>
       </div>
       ` : ''}
-      
+
       ${evaluatorOutput ? `
       <div class="section">
         <h2>📊 评价方案</h2>
-        
+
         ${evaluatorOutput.dimensionMapping && evaluatorOutput.dimensionMapping.length > 0 ? `
         <div class="info-card">
           <h3>📐 评价维度</h3>
           <p>${evaluatorOutput.dimensionMapping.map((d: any) => `${d.dimension} (权重: ${Math.round((d.weight || 0) * 100)}%)`).join('、')}</p>
         </div>
         ` : ''}
-        
+
         ${evaluatorOutput.rubrics && evaluatorOutput.rubrics.length > 0 ? `
         <h3 style="color: #333; margin-bottom: 15px;">📏 评价量规</h3>
         <div class="rubrics-grid">
@@ -522,7 +524,7 @@ export const MyPrepPlans: React.FC = () => {
           `).join('')}
         </div>
         ` : ''}
-        
+
         ${evaluatorOutput.evidenceCollection && evaluatorOutput.evidenceCollection.length > 0 ? `
         <div class="evidence-section">
           <h3>📋 证据收集</h3>
@@ -532,14 +534,14 @@ export const MyPrepPlans: React.FC = () => {
       </div>
       ` : ''}
     </div>
-    
+
     <div class="footer">
       <p>该备课方案由跨学科备课系统生成 | 导出时间：${new Date().toLocaleString('zh-CN')}</p>
     </div>
   </div>
 </body>
 </html>`;
-      
+
       const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       window.open(url, '_blank');
@@ -639,14 +641,14 @@ export const MyPrepPlans: React.FC = () => {
                       {new Date(plan.created_at).toLocaleString('zh-CN')}
                     </span>
                   </div>
-                  
+
                   <div className="flex items-start gap-2 mb-4 min-h-[2.5rem]">
                     <BookOpen className="w-4 h-4 text-slate-400 mt-0.5 flex-shrink-0" />
                     <p className="text-sm text-slate-600 line-clamp-2 flex-1 overflow-hidden break-words">
                       {plan.topic}
                     </p>
                   </div>
-                  
+
                   <div className="flex flex-wrap items-center gap-2 mb-3">
                     <Badge variant="outline" className={`text-xs px-2 py-1 ${stepColor.bg} ${stepColor.text} ${stepColor.border}`}>
                       <Sparkles className="w-3 h-3 mr-1" />
@@ -668,7 +670,7 @@ export const MyPrepPlans: React.FC = () => {
                       </>
                     )}
                   </div>
-                  
+
                   {plan.content?.finalDesign?.subjects && plan.content.finalDesign.subjects.length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-3 pt-3 border-t border-slate-100">
                       <span className="text-xs text-slate-400 mr-1">学科：</span>
