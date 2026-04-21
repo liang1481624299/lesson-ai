@@ -156,6 +156,7 @@ class MongoDBConnection:
             self.db = self.client[db_name]
             # 获取集合
             self.plans_collection = self.db["prep_plans"]
+            self.cases_collection = self.db["teaching_cases"]
             
             print(f"MongoDB 数据库连接成功（数据库: {db_name}）")
         except Exception as e:
@@ -164,12 +165,19 @@ class MongoDBConnection:
             self.client = None
             self.db = None
             self.plans_collection = None
+            self.cases_collection = None
 
     def get_plans_collection(self):
         """获取备课方案集合"""
         if not self.plans_collection:
             raise ValueError("MongoDB 客户端未初始化")
         return self.plans_collection
+
+    def get_cases_collection(self):
+        """获取教学案例集合"""
+        if not self.cases_collection:
+            raise ValueError("MongoDB 客户端未初始化")
+        return self.cases_collection
 
 
 # 创建 MongoDB 连接实例
@@ -1287,17 +1295,15 @@ async def delete_prep_plan(plan_id: str, session_id: str = None):
         # 获取 MongoDB 集合
         collection = mongo_conn.plans_collection
         
-        # 查询备课方案
+        # 验证方案存在且用户有权限
         plan = collection.find_one({"_id": ObjectId(plan_id)})
-        
         if not plan:
             raise HTTPException(status_code=404, detail="备课方案不存在")
         
-        # 验证用户权限
         if plan["user_id"] != session_info["user_id"]:
             raise HTTPException(status_code=403, detail="无权删除此备课方案")
         
-        # 删除备课方案
+        # 删除方案
         collection.delete_one({"_id": ObjectId(plan_id)})
         
         return {
@@ -1308,6 +1314,355 @@ async def delete_prep_plan(plan_id: str, session_id: str = None):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"删除备课方案失败: {str(e)}")
+
+
+# ==================== 教学案例 API ====================
+
+
+class TeachingCaseRequest(BaseModel):
+    """教学案例请求模型"""
+    id: str
+    themeId: str
+    title: str
+    grade: str
+    subjects: list[str]
+    content: dict
+    author: str
+
+
+class TeachingCaseUpdateRequest(BaseModel):
+    """教学案例更新请求模型"""
+    title: str = None
+    grade: str = None
+    subjects: list[str] = None
+    content: dict = None
+
+
+class CommentRequest(BaseModel):
+    """评论请求模型"""
+    author: str
+    content: str
+
+
+@app.get("/api/cases")
+async def get_teaching_cases():
+    """
+    获取所有教学案例
+    """
+    try:
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.cases_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.cases_collection
+        
+        # 查询所有案例
+        cases = list(collection.find())
+        
+        # 转换 ObjectId 为字符串
+        for case in cases:
+            case["_id"] = str(case["_id"])
+        
+        return {
+            "success": True,
+            "cases": cases
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取教学案例失败: {str(e)}")
+
+
+@app.get("/api/cases/{case_id}")
+async def get_teaching_case(case_id: str):
+    """
+    获取教学案例详情
+    
+    Args:
+        case_id: 案例 ID
+    """
+    try:
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.cases_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.cases_collection
+        
+        # 查询案例
+        case = collection.find_one({"id": case_id})
+        
+        if not case:
+            raise HTTPException(status_code=404, detail="教学案例不存在")
+        
+        # 增加浏览量
+        collection.update_one(
+            {"id": case_id},
+            {"$inc": {"views": 1}}
+        )
+        
+        # 重新获取更新后的案例
+        case = collection.find_one({"id": case_id})
+        
+        # 转换 ObjectId 为字符串
+        case["_id"] = str(case["_id"])
+        
+        return {
+            "success": True,
+            "case": case
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取教学案例失败: {str(e)}")
+
+
+@app.post("/api/cases")
+async def create_teaching_case(request: TeachingCaseRequest, session_id: str = None):
+    """
+    创建教学案例
+    
+    Args:
+        request: 教学案例请求
+        session_id: session ID（验证）
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.cases_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.cases_collection
+        
+        # 检查案例是否已存在
+        existing_case = collection.find_one({"id": request.id})
+        if existing_case:
+            raise HTTPException(status_code=400, detail="案例 ID 已存在")
+        
+        # 创建案例
+        case = {
+            "id": request.id,
+            "themeId": request.themeId,
+            "title": request.title,
+            "grade": request.grade,
+            "subjects": request.subjects,
+            "content": request.content,
+            "author": request.author,
+            "createdAt": datetime.utcnow().isoformat(),
+            "updatedAt": datetime.utcnow().isoformat(),
+            "views": 0,
+            "likes": 0,
+            "comments": []
+        }
+        
+        # 插入到 MongoDB
+        result = collection.insert_one(case)
+        
+        return {
+            "success": True,
+            "message": "教学案例创建成功",
+            "case_id": request.id
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"创建教学案例失败: {str(e)}")
+
+
+@app.put("/api/cases/{case_id}")
+async def update_teaching_case(case_id: str, request: TeachingCaseUpdateRequest, session_id: str = None):
+    """
+    更新教学案例
+    
+    Args:
+        case_id: 案例 ID
+        request: 更新请求
+        session_id: session ID（验证）
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.cases_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.cases_collection
+        
+        # 检查案例是否存在
+        case = collection.find_one({"id": case_id})
+        if not case:
+            raise HTTPException(status_code=404, detail="教学案例不存在")
+        
+        # 准备更新数据
+        update_data = {}
+        if request.title is not None:
+            update_data["title"] = request.title
+        if request.grade is not None:
+            update_data["grade"] = request.grade
+        if request.subjects is not None:
+            update_data["subjects"] = request.subjects
+        if request.content is not None:
+            update_data["content"] = request.content
+        
+        update_data["updatedAt"] = datetime.utcnow().isoformat()
+        
+        # 更新案例
+        collection.update_one(
+            {"id": case_id},
+            {"$set": update_data}
+        )
+        
+        return {
+            "success": True,
+            "message": "教学案例更新成功"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"更新教学案例失败: {str(e)}")
+
+
+@app.delete("/api/cases/{case_id}")
+async def delete_teaching_case(case_id: str, session_id: str = None):
+    """
+    删除教学案例
+    
+    Args:
+        case_id: 案例 ID
+        session_id: session ID（验证）
+    """
+    try:
+        if not session_id:
+            raise HTTPException(status_code=401, detail="未登录")
+        
+        # 验证 session
+        session_info = auth_manager.validate_session(session_id)
+        if not session_info["valid"]:
+            raise HTTPException(status_code=401, detail="session 已过期或无效")
+        
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.cases_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.cases_collection
+        
+        # 检查案例是否存在
+        case = collection.find_one({"id": case_id})
+        if not case:
+            raise HTTPException(status_code=404, detail="教学案例不存在")
+        
+        # 删除案例
+        collection.delete_one({"id": case_id})
+        
+        return {
+            "success": True,
+            "message": "教学案例删除成功"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"删除教学案例失败: {str(e)}")
+
+
+@app.post("/api/cases/{case_id}/comments")
+async def add_comment(case_id: str, request: CommentRequest):
+    """
+    添加评论到教学案例
+    
+    Args:
+        case_id: 案例 ID
+        request: 评论请求
+    """
+    try:
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.cases_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.cases_collection
+        
+        # 检查案例是否存在
+        case = collection.find_one({"id": case_id})
+        if not case:
+            raise HTTPException(status_code=404, detail="教学案例不存在")
+        
+        # 创建评论
+        comment = {
+            "id": f"c{int(datetime.utcnow().timestamp() * 1000)}",
+            "author": request.author,
+            "content": request.content,
+            "createdAt": datetime.utcnow().isoformat()
+        }
+        
+        # 添加评论
+        collection.update_one(
+            {"id": case_id},
+            {"$push": {"comments": comment}}
+        )
+        
+        return {
+            "success": True,
+            "message": "评论添加成功",
+            "comment": comment
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"添加评论失败: {str(e)}")
+
+
+@app.post("/api/cases/{case_id}/like")
+async def toggle_like(case_id: str):
+    """
+    点赞/取消点赞教学案例
+    
+    Args:
+        case_id: 案例 ID
+    """
+    try:
+        # 检查 MongoDB 连接
+        if mongo_conn.client is None or mongo_conn.cases_collection is None:
+            raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
+        
+        # 获取 MongoDB 集合
+        collection = mongo_conn.cases_collection
+        
+        # 检查案例是否存在
+        case = collection.find_one({"id": case_id})
+        if not case:
+            raise HTTPException(status_code=404, detail="教学案例不存在")
+        
+        # 简单实现：每次调用增加一个点赞（实际应用中应该检查用户是否已点赞）
+        collection.update_one(
+            {"id": case_id},
+            {"$inc": {"likes": 1}}
+        )
+        
+        return {
+            "success": True,
+            "message": "点赞成功"
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"点赞失败: {str(e)}")
 
 
 # ==================== 知识图谱查询接口 ====================
