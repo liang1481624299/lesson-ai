@@ -7,6 +7,9 @@ server {
     listen 80;
     server_name _;
 
+    # Docker embedded DNS resolver for runtime upstream name resolution.
+    resolver 127.0.0.11 ipv6=off valid=30s;
+
     root /usr/share/nginx/html;
     index index.html;
 
