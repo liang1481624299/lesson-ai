@@ -4,11 +4,10 @@ FROM python:${PYTHON_VERSION}-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never
 
-COPY --from=ghcr.io/astral-sh/uv:0.8.15 /uv /uvx /bin/
+RUN pip install --no-cache-dir "uv==0.8.15"
 
 WORKDIR /app
 
@@ -32,7 +31,8 @@ RUN apt-get update \
     && useradd --system --uid 10001 --gid appuser --home-dir /app --create-home --shell /usr/sbin/nologin appuser
 
 COPY --from=builder /app/.venv /app/.venv
-COPY . .
+COPY main.py ./main.py
+COPY lib ./lib
 
 RUN mkdir -p /data \
     && chown -R appuser:appuser /app /data \

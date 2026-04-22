@@ -1,6 +1,9 @@
 services:
   backend:
-    image: ${BACKEND_IMAGE:?BACKEND_IMAGE is required}
+    image: ${BACKEND_IMAGE:-ges-backend:local}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
     restart: unless-stopped
     ports:
       - "127.0.0.1:${SERVER_PORT:-8000}:${SERVER_PORT:-8000}"

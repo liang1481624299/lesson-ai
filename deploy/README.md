@@ -9,31 +9,29 @@
 
 - Runtime defaults live in [`../.env.example`](../.env.example).
 - Real secrets must come from `1Panel` environment variables or GitHub Secrets.
-- `deploy/compose/docker-compose.prod.yml` expects `BACKEND_IMAGE` to point at a published backend image.
+- `deploy/compose/docker-compose.prod.yml` supports local build by default and tags the result as `ges-backend:local`.
+- Optional: set `BACKEND_IMAGE` in `.env` if you want a custom local tag.
 
 ## CI/CD strategy
 
-- Image registry: `GHCR`
-- Default image repository: `ghcr.io/<github-owner>/ges-backend`
-- Tag rules:
-  - `sha-<commit-sha>` for immutable releases
-  - `<branch-name>` for branch tracking
-  - `latest` on the default branch only
-- GitHub Actions does not build on the server. It pushes the image first, then updates the same compose path that `1Panel` uses.
+- GitHub Actions deploy job SSHes to the server, updates backend source with `git fetch/reset`, then runs:
+  - `docker compose build backend`
+  - `docker compose up -d backend`
+- Deployment no longer depends on pulling backend image from `GHCR`/`ACR`.
 
 ## First-time 1Panel setup
 
-1. Put this repository's deployment files on the server, for example under `/opt/1panel/stacks/backend`.
+1. Choose a server directory for backend repository checkout, for example `/opt/1panel/stacks/backend`.
 2. Copy `.env.example` to `.env` in that directory and fill in real runtime values.
-3. In `1Panel`, create the backend stack by pointing at `deploy/compose/docker-compose.prod.yml` in that server directory.
-4. Keep the actual runtime env file on the server. GitHub Actions should only update `BACKEND_IMAGE` in that file.
+3. In `1Panel`, create the backend stack by pointing at `deploy/compose/docker-compose.prod.yml` in that repository directory.
+4. Keep the runtime `.env` file on the server. GitHub Actions will use this file during remote `docker compose build/up`.
 
 ## GitHub Actions variables
 
 - Repository variables:
-  - `IMAGE_NAME` optional, defaults to `ges-backend`
   - `ONEPANEL_DEPLOY_PATH`
   - `ONEPANEL_SSH_PORT` optional, defaults to `22`
+  - `ONEPANEL_GIT_BRANCH` optional, defaults to workflow trigger branch (`master` in current deploy condition)
   - `ONEPANEL_COMPOSE_FILE` optional, defaults to `deploy/compose/docker-compose.prod.yml`
   - `ONEPANEL_ENV_FILE` optional, defaults to `.env`
   - `ONEPANEL_COMPOSE_PROJECT_NAME` optional
@@ -41,8 +39,14 @@
   - `ONEPANEL_SSH_HOST`
   - `ONEPANEL_SSH_USER`
   - `ONEPANEL_SSH_KEY`
-  - `GHCR_PULL_USERNAME`
-  - `GHCR_PULL_TOKEN`
+  - `ONEPANEL_GIT_USERNAME` optional, used only when server cannot directly pull repository and HTTPS token clone is required
+  - `ONEPANEL_GIT_TOKEN` optional, used with `ONEPANEL_GIT_USERNAME`
+
+## Local build performance notes
+
+- The production Dockerfile only copies runtime files (`main.py` and `lib/`) into the final image layer.
+- Python bytecode precompilation is disabled to keep dependency layer digests more stable when dependencies are unchanged.
+- Because builds happen on the deployment server, Docker layer cache is reused across releases and usually gets faster after the first build.
 
 ## Neo4j strategy
 

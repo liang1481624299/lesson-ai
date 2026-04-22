@@ -10,7 +10,6 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
 lib64/
 parts/
 sdist/
@@ -41,9 +40,23 @@ Thumbs.db
 
 # Docker
 .dockerignore
+.git
+.github/
+.gitignore
+docker-compose.yml
+
+# Project docs/tests/deploy files (not needed at runtime image build stage)
+tests/
+test/
+deploy/
+*.md
+*.xlsx
+add.py
 
 # Logs
 *.log
 
 # Chroma DB (if using persistent storage)
 chroma_db/
+chroma_excel_db/
+chroma_kg_db/
