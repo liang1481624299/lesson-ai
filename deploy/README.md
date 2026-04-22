@@ -59,6 +59,15 @@
 - `CHROMA_PERSIST=false` keeps Chroma in memory and avoids blocking the first production rollout.
 - If Chroma belongs to production scope, set `CHROMA_PERSIST=true` and persist it under `/data/chroma`.
 
+## MongoDB strategy
+
+- MongoDB is an external dependency in this stack and is not started by `deploy/compose/docker-compose.prod.yml`.
+- Backend receives MongoDB runtime config through:
+  - `MONGODB_URI` default `mongodb://mongodb:27017`
+  - `MONGODB_DB` default `prep_system`
+- If you start MongoDB separately via `docker run`, attach it to the same Docker network as backend and set container alias `mongodb` (or update `MONGODB_URI` to the real reachable address).
+- Use `GET /api/mongodb/health` to verify connectivity after deployment.
+
 ## Health endpoints
 
 - `GET /health` is the liveness probe.
@@ -67,4 +76,5 @@
   - SQLite storage availability
   - `Neo4j` connectivity when `NEO4J_REQUIRED=true`
   - Chroma initialization when `CHROMA_PERSIST=true`
+- `GET /api/mongodb/health` provides an on-demand MongoDB smoke test without blocking startup.
 - `GET /api/neo4j/health` provides an on-demand Neo4j smoke test without blocking startup.

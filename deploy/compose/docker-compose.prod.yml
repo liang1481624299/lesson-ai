@@ -18,6 +18,8 @@ services:
       SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-168}"
       CHROMA_PERSIST: "${CHROMA_PERSIST:-false}"
       CHROMA_PERSIST_DIR: "${CHROMA_PERSIST_DIR:-/data/chroma}"
+      MONGODB_URI: "${MONGODB_URI:-mongodb://mongodb:27017}"
+      MONGODB_DB: "${MONGODB_DB:-prep_system}"
     command:
       - sh
       - -c
