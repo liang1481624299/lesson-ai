@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import * as d3 from 'd3';
 import type { KnowledgeNode, KnowledgeLink, KnowledgeGraph as KG } from '@/types';
 import { ZoomIn, ZoomOut, Maximize, RotateCcw, Info } from 'lucide-react';
@@ -109,8 +109,9 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   height = 500,
   onNodeClick,
 }) => {
-  const svgRef = useRef<SVGSVGElement>(null);
+const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const gRef = useRef<SVGGElement>(null);
   const simulationRef = useRef<d3.Simulation<KnowledgeNode, KnowledgeLink> | null>(null);
   const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -119,12 +120,12 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   const [dimensions, setDimensions] = useState({ width, height });
 
   // 验证数据：确保所有link引用的节点都存在
-  const nodeMap = new Map(data.nodes.map(n => [n.id, n]));
-  const validLinks = data.links.filter(l => {
+  const nodeMap = useMemo(() => new Map(data.nodes.map(n => [n.id, n])), [data.nodes]);
+  const validLinks = useMemo(() => data.links.filter(l => {
     const sourceId = typeof l.source === 'string' ? l.source : (l.source as any)?.id;
     const targetId = typeof l.target === 'string' ? l.target : (l.target as any)?.id;
     return nodeMap.has(sourceId) && nodeMap.has(targetId);
-  });
+  }), [data.links, nodeMap]);
 
   if (validLinks.length < data.links.length) {
     console.warn(`过滤了 ${data.links.length - validLinks.length} 条无效的link`);
@@ -138,16 +139,23 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
         height: window.innerHeight - 120,
       };
     }
-    return dimensions;
-  }, [isFullscreen, dimensions]);
+    if (containerRef.current) {
+      return {
+        width: containerRef.current.clientWidth,
+        height: containerRef.current.clientHeight,
+      };
+    }
+    return { width: 800, height: 500 };
+  }, [isFullscreen]);
 
   // Update dimensions when container is available
   useEffect(() => {
     const updateDimensions = () => {
       if (containerRef.current) {
         const containerWidth = containerRef.current.clientWidth;
-        if (containerWidth > 0) {
-          setDimensions({ width: containerWidth, height });
+        const containerHeight = containerRef.current.clientHeight;
+        if (containerWidth > 0 && containerHeight > 0) {
+          setDimensions({ width: containerWidth, height: containerHeight });
         }
       }
     };
@@ -163,17 +171,25 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   const initGraph = useCallback(() => {
     if (!svgRef.current || data.nodes.length === 0) return;
 
-    const { width: graphWidth, height: graphHeight } = getGraphDimensions();
+    let graphWidth = dimensions.width;
+    let graphHeight = dimensions.height;
+    
+    if (isFullscreen && document.fullscreenElement) {
+      graphWidth = window.innerWidth - 40;
+      graphHeight = window.innerHeight - 120;
+    } else if (containerRef.current) {
+      graphWidth = containerRef.current.clientWidth;
+      graphHeight = containerRef.current.clientHeight;
+    }
+
     const svg = d3.select(svgRef.current);
     svg.selectAll('*').remove();
 
     // 更新 SVG 尺寸
     svg.attr('width', graphWidth).attr('height', graphHeight);
-
-    // 创建节点映射，用于将 link 的字符串 source/target 转换为对象引用
+    
     const nodeMap = new Map(data.nodes.map(n => [n.id, n]));
 
-    // 预处理 links：将字符串 source/target 转换为节点对象引用
     const processedLinks = validLinks.map(link => ({
       ...link,
       source: nodeMap.get(typeof link.source === 'string' ? link.source : (link.source as any)?.id) || link.source,
@@ -183,7 +199,9 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     const zoomBehavior = d3.zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.3, 3])
       .on('zoom', (event) => {
-        g.attr('transform', event.transform);
+        if (gRef.current) {
+          d3.select(gRef.current).attr('transform', event.transform.toString());
+        }
         setZoom(event.transform.k);
       });
 
@@ -191,6 +209,7 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     svg.call(zoomBehavior);
 
     const g = svg.append('g');
+    gRef.current = g.node() as SVGGElement;
 
     // 箭头标记
     // svg.append('defs')
@@ -370,57 +389,32 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
     };
   }, [initGraph]);
 
-  const handleZoomIn = () => {
+  const handleZoomIn = useCallback(() => {
     if (!svgRef.current || !zoomBehaviorRef.current) return;
     const svg = d3.select(svgRef.current);
-    const currentTransform = d3.zoomTransform(svgRef.current);
-    const newScale = Math.min(currentTransform.k * 1.2, 3);
+    svg.transition().duration(300).call(
+      zoomBehaviorRef.current.scaleBy as any,
+      1.2,
+      null
+    );
+  }, []);
 
-    svg
-      .transition()
-      .duration(300)
-      .call(
-        zoomBehaviorRef.current.transform as any,
-        d3.zoomIdentity
-          .translate(currentTransform.x, currentTransform.y)
-          .scale(newScale)
-      );
-  };
-
-  const handleZoomOut = () => {
+  const handleZoomOut = useCallback(() => {
     if (!svgRef.current || !zoomBehaviorRef.current) return;
     const svg = d3.select(svgRef.current);
-    const currentTransform = d3.zoomTransform(svgRef.current);
-    const newScale = Math.max(currentTransform.k * 0.8, 0.3);
+    svg.transition().duration(300).call(
+      zoomBehaviorRef.current.scaleBy as any,
+      0.8,
+      null
+    );
+  }, []);
 
-    svg
-      .transition()
-      .duration(300)
-      .call(
-        zoomBehaviorRef.current.transform as any,
-        d3.zoomIdentity
-          .translate(currentTransform.x, currentTransform.y)
-          .scale(newScale)
-      );
-  };
-
-  const handleReset = () => {
+  const handleReset = useCallback(() => {
     if (!svgRef.current || !zoomBehaviorRef.current) return;
-    const currentTransform = d3.zoomTransform(svgRef.current);
     const svg = d3.select(svgRef.current);
-
-    svg
-      .transition()
-      .duration(300)
-      .call(
-        zoomBehaviorRef.current.transform as any,
-        d3.zoomIdentity
-          .translate(currentTransform.x, currentTransform.y)
-          .scale(1)
-      );
-
+    svg.transition().duration(300).call(zoomBehaviorRef.current.transform as any, d3.zoomIdentity);
     setSelectedNode(null);
-  };
+  }, []);
 
   const handleFullscreen = () => {
     if (!containerRef.current) return;
@@ -436,8 +430,8 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   };
 
   return (
-    <div ref={containerRef} className={`${isFullscreen ? 'fixed inset-0 z-50' : 'relative'} w-full h-full`}>
-      <Card className={`${isFullscreen ? 'rounded-none' : ''} w-full h-full border-slate-200`}>
+    <div ref={containerRef} className={`${isFullscreen ? 'fixed inset-0 z-50' : 'relative'} w-full h-full flex flex-col`}>
+      <Card className={`${isFullscreen ? 'rounded-none' : ''} w-full h-full border-slate-200 flex flex-col`}>
         <CardHeader className="pb-2">
           <div className="flex items-center justify-between">
             <CardTitle className="text-lg font-semibold text-slate-800 flex items-center gap-2">
@@ -490,13 +484,11 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
             ))}
           </div>
         </CardHeader>
-        <CardContent className="p-0">
-          <div className="relative overflow-auto" style={{ width: getGraphDimensions().width, height: getGraphDimensions().height, maxWidth: '100%' }}>
+        <CardContent className="p-0 flex-1 min-h-0">
+          <div className="relative w-full h-full">
             <svg
               ref={svgRef}
-              width={getGraphDimensions().width}
-              height={getGraphDimensions().height}
-              className="bg-slate-50 min-w-full"
+              className="bg-slate-50 w-full h-full block"
             />
             {selectedNode && (
               <div className="absolute bottom-4 left-4 right-4 bg-white/95 backdrop-blur rounded-lg shadow-lg p-4 border border-slate-200">

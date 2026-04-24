@@ -4,6 +4,7 @@ import { LoginPage } from '@/components/LoginPage';
 import { CaseShowcase } from '@/components/CaseShowcase';
 import { CrossDisciplinaryPrep } from '@/components/CrossDisciplinaryPrep';
 import { MyPrepPlans } from '@/components/MyPrepPlans';
+import { KnowledgeGraphPanorama } from '@/components/KnowledgeGraphPanorama';
 import { EditUserDialog } from '@/components/EditUserDialog';
 import { ChangePasswordDialog } from '@/components/ChangePasswordDialog';
 import { Button } from '@/components/ui/button';
@@ -16,7 +17,8 @@ import {
   X,
   Lightbulb,
   GraduationCap,
-  FileText
+  FileText,
+  Network
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getSession, clearSession, logoutUser, validateSession } from '@/lib/session';
@@ -25,7 +27,7 @@ import { getSession, clearSession, logoutUser, validateSession } from '@/lib/ses
 const loadSavedSection = (): NavSection => {
   try {
     const saved = localStorage.getItem('appActiveSection');
-    if (saved === 'cases' || saved === 'prep' || saved === 'my-plans') {
+    if (saved === 'cases' || saved === 'prep' || saved === 'my-plans' || saved === 'knowledge-graph') {
       return saved;
     }
   } catch { /* localStorage not available */ }
@@ -185,6 +187,7 @@ function App() {
     const navItems = [
       { id: 'prep' as NavSection, name: '跨学科备课区', icon: Users },
       { id: 'my-plans' as NavSection, name: '我的备课方案', icon: FileText },
+      { id: 'knowledge-graph' as NavSection, name: '知识图谱全景', icon: Network },
     ];
 
     // 如果是管理员，添加案例展示菜单
@@ -338,13 +341,16 @@ function App() {
             <div>
               <h1 className="text-xl font-bold text-slate-800">
                 {currentSection === 'cases' ? '人工智能案例展示交流区' :
-                 currentSection === 'prep' ? '跨学科备课区' : '我的备课方案'}
+                 currentSection === 'prep' ? '跨学科备课区' : 
+                 currentSection === 'knowledge-graph' ? '知识图谱全景' : '我的备课方案'}
               </h1>
               <p className="text-sm text-slate-500">
                 {currentSection === 'cases'
                   ? '浏览、编辑和评论跨学科AI教学案例'
                   : currentSection === 'prep'
                   ? '使用智能体协同设计跨学科教学方案'
+                  : currentSection === 'knowledge-graph'
+                  ? '查看完整的知识图谱结构'
                   : '管理和查看我的备课方案'}
               </p>
             </div>
@@ -360,12 +366,15 @@ function App() {
         {/* 内容区域 */}
         <main className="flex-1 overflow-hidden p-6">
           <ScrollArea className="h-full">
-            <div className="max-w-6xl mx-auto">
+            <div className="h-full">
               {currentSection === 'cases' ? <CaseShowcase /> :
                currentSection === 'prep' ? (
                  <CrossDisciplinaryPrep
                    prepPlanId={new URLSearchParams(window.location.search).get('planId') || undefined}
                  />
+               ) :
+               currentSection === 'knowledge-graph' ? (
+                 <KnowledgeGraphPanorama />
                ) :
                <MyPrepPlans />}
             </div>

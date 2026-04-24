@@ -201,7 +201,7 @@ export interface Rubric {
 }
 
 // 导航状态
-export type NavSection = 'cases' | 'prep' | 'my-plans';
+export type NavSection = 'cases' | 'prep' | 'my-plans' | 'knowledge-graph';
 
 // 备课流程步骤
 export type PrepStep = 'start' | 'navigator' | 'designer' | 'collaborator' | 'evaluator' | 'end';
