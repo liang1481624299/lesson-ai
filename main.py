@@ -126,7 +126,6 @@ class ChromaResourceConnection:
             print("正在初始化 Chroma 资源查询客户端...")
 
             # 使用环境变量配置
-            persist = is_chroma_persistent()
             persist_dir = get_chroma_resource_persist_dir()  # 使用环境变量配置资源数据库目录
             ensure_directory(persist_dir)
             
@@ -1202,7 +1201,8 @@ async def query_national_resources(request: NationalResourceQueryRequest):
                     temperature=0.7,
                 )
 
-                import json, re
+                import json
+                import re
                 match = re.search(r'\[.*\]', res.choices[0].message.content, re.DOTALL)
                 if match:
                     data = json.loads(match.group(0))
