@@ -1465,7 +1465,7 @@ async def create_teaching_case(request: TeachingCaseRequest, session_id: str = N
         }
         
         # 插入到 MongoDB
-        result = collection.insert_one(case)
+        collection.insert_one(case)
         
         return {
             "success": True,
