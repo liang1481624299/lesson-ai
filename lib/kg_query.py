@@ -139,7 +139,7 @@ def _execute_cypher(cypher: str) -> list[dict]:
 # ─────────────────────────── 核心查询接口 ─────────────────────────
 
 
-def query_knowledge_graph(queries: list[str], n_results: int = 3) -> list[dict]:
+def query_knowledge_graph(queries: list[str], n_results: int = 5) -> list[dict]:
     """
     传入语义化查询数组，返回 Neo4j 节点/关系数据。
 
@@ -237,7 +237,7 @@ def query_knowledge_graph(queries: list[str], n_results: int = 3) -> list[dict]:
     return results
 
 
-def query_single(text: str, n_results: int = 3) -> dict:
+def query_single(text: str, n_results: int = 5) -> dict:
     """
     单条查询快捷方法。
 
