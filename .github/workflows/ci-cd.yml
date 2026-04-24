@@ -116,6 +116,7 @@ jobs:
 
             if [ -d "$DEPLOY_PATH/.git" ]; then
               cd "$DEPLOY_PATH"
+              git remote set-url origin "$(auth_repo_url)"
               git fetch --prune origin "$DEPLOY_BRANCH"
               if git show-ref --verify --quiet "refs/heads/$DEPLOY_BRANCH"; then
                 git checkout "$DEPLOY_BRANCH"

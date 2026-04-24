@@ -10,7 +10,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from zhipuai import ZhipuAI
-from neo4j import GraphDatabase
 from pymongo import MongoClient
 from bson.objectid import ObjectId
 from datetime import datetime
@@ -284,45 +283,6 @@ def _build_readiness_payload() -> tuple[bool, dict]:
     return ready, payload
 
 
-# Neo4j 数据库连接
-class Neo4jConnection:
-    """Neo4j 数据库连接管理"""
-
-    _instance = None
-
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super(Neo4jConnection, cls).__new__(cls)
-            cls._instance._initialize()
-        return cls._instance
-
-    def _initialize(self):
-        """初始化数据库连接"""
-        uri = getenv("NEO4J_URI")
-        username = getenv("NEO4J_USERNAME")
-        password = getenv("NEO4J_PASSWORD")
-
-        if not all([uri, username, password]):
-            raise ValueError("未配置 Neo4j 数据库连接信息")
-
-        try:
-            self.driver = GraphDatabase.driver(uri, auth=(username, password))
-            # 测试连接
-            self.driver.verify_connectivity()
-            print("Neo4j 数据库连接成功")
-        except Exception as e:
-            raise ValueError(f"Neo4j 数据库连接失败: {str(e)}")
-
-    def close(self):
-        """关闭数据库连接"""
-        if hasattr(self, "driver"):
-            self.driver.close()
-
-
-# 创建 Neo4j 连接实例
-Neo4jConnection()
-
-
 class ChatRequest(BaseModel):
     """聊天请求模型"""
 
@@ -362,6 +322,14 @@ class CreateNodeRequest(BaseModel):
     properties: dict
 
 
+def _get_neo4j_driver():
+    """按需获取 Neo4j 驱动，并将配置缺失映射为 503。"""
+    try:
+        return neo4j_conn.get_driver()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
 @app.post("/api/neo4j/create-node")
 async def create_node(request: CreateNodeRequest):
     """
@@ -371,7 +339,7 @@ async def create_node(request: CreateNodeRequest):
         request: 创建节点请求
     """
     try:
-        with neo4j_conn.driver.session() as session:
+        with _get_neo4j_driver().session() as session:
             query = f"CREATE (n:{request.label}) SET n = $properties RETURN n"
             result = session.run(query, properties=request.properties)
             node = result.single()
@@ -389,7 +357,7 @@ async def get_nodes(label: str = None):
         label: 节点标签（可选）
     """
     try:
-        with neo4j_conn.driver.session() as session:
+        with _get_neo4j_driver().session() as session:
             if label:
                 query = f"MATCH (n:{label}) RETURN n"
             else:
@@ -422,7 +390,7 @@ async def create_relationship(
         rel_properties: 关系属性（可选）
     """
     try:
-        with neo4j_conn.driver.session() as session:
+        with _get_neo4j_driver().session() as session:
             # 构建查询
             start_match = " AND ".join(
                 [f"s.{k} = ${k}_start" for k in start_property.keys()]
@@ -1465,7 +1433,7 @@ async def create_teaching_case(request: TeachingCaseRequest, session_id: str = N
         }
         
         # 插入到 MongoDB
-        result = collection.insert_one(case)
+        collection.insert_one(case)
         
         return {
             "success": True,
