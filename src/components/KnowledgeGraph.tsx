@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo, useLayoutEffect } from 'react';
 import * as d3 from 'd3';
 import type { KnowledgeNode, KnowledgeLink, KnowledgeGraph as KG } from '@/types';
 import { ZoomIn, ZoomOut, Maximize, RotateCcw, Info } from 'lucide-react';
@@ -379,12 +379,24 @@ const svgRef = useRef<SVGSVGElement>(null);
     });
   }, [data, getGraphDimensions, onNodeClick, validLinks, isFullscreen, dimensions]);
 
-  useEffect(() => {
-    initGraph();
-
+  // Initialize graph when dependencies change - using useLayoutEffect to avoid setState issues
+  useLayoutEffect(() => {
+    let animationId: number;
+    
+    const scheduleInit = () => {
+      animationId = requestAnimationFrame(() => {
+        initGraph();
+      });
+    };
+    
+    scheduleInit();
+    
     return () => {
       if (simulationRef.current) {
         simulationRef.current.stop();
+      }
+      if (animationId) {
+        cancelAnimationFrame(animationId);
       }
     };
   }, [initGraph]);

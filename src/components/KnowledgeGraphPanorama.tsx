@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo, useLayoutEffect } from 'react';
 import * as d3 from 'd3';
 import { ZoomIn, ZoomOut, Maximize, RotateCcw, Info, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -346,11 +346,24 @@ export const KnowledgeGraphPanorama: React.FC = () => {
     });
 }, [data, validLinks, getGraphDimensions, displayData, isFullscreen, dimensions]);
 
-  useEffect(() => {
-    initGraph();
+  // Initialize graph when data changes - using requestAnimationFrame to avoid setState in effect
+  useLayoutEffect(() => {
+    let animationId: number;
+    
+    const scheduleInit = () => {
+      animationId = requestAnimationFrame(() => {
+        initGraph();
+      });
+    };
+    
+    scheduleInit();
+    
     return () => {
       if (simulationRef.current) {
         simulationRef.current.stop();
+      }
+      if (animationId) {
+        cancelAnimationFrame(animationId);
       }
     };
   }, [initGraph]);
