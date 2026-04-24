@@ -5,9 +5,15 @@ FROM python:${PYTHON_VERSION}-slim AS builder
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
-    UV_PYTHON_DOWNLOADS=never
+    UV_PYTHON_DOWNLOADS=never \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
-RUN pip install --no-cache-dir "uv==0.8.15"
+RUN pip install \
+    --no-cache-dir \
+    --retries 5 \
+    --timeout 120 \
+    --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+    "uv==0.8.15"
 
 WORKDIR /app
 
