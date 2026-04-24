@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo, useLayoutEffect } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import * as d3 from 'd3';
 import { ZoomIn, ZoomOut, Maximize, RotateCcw, Info, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -235,12 +235,15 @@ export const KnowledgeGraphPanorama: React.FC = () => {
           .translate(graphWidth / 2, graphHeight / 2)
           .scale(0.1);
         svg2.transition()
-          .duration(0)
-          .call(zoomBehavior.transform as any, t);
+          .duration(300)
+          .call(zoomBehavior.transform as any, t)
+          .on('end', () => {
+            g.attr('opacity', 1);
+          });
       }
-    }, 0);
+    }, 50);
 
-    const g = svg.append('g');
+    const g = svg.append('g').attr('opacity', 0);
     gRef.current = g.node() as SVGGElement;
 
     const link = g
@@ -314,6 +317,14 @@ export const KnowledgeGraphPanorama: React.FC = () => {
       .attr('font-weight', 500)
       .text(d => d.label.length > 8 ? d.label.slice(0, 8) + '...' : d.label);
 
+    node
+      .append('text')
+      .attr('dy', d => (nodeSizes[d.type] || nodeSizes.default) + 26)
+      .attr('text-anchor', 'middle')
+      .attr('font-size', 10)
+      .attr('fill', '#64748b')
+      .text(d => typeLabels[d.type] || '');
+
     node.on('click', (event, d) => {
       event.stopPropagation();
       setSelectedNode(d);
@@ -346,24 +357,13 @@ export const KnowledgeGraphPanorama: React.FC = () => {
     });
 }, [data, validLinks, getGraphDimensions, displayData, isFullscreen, dimensions]);
 
-  // Initialize graph when data changes - using requestAnimationFrame to avoid setState in effect
-  useLayoutEffect(() => {
-    let animationId: number;
-    
-    const scheduleInit = () => {
-      animationId = requestAnimationFrame(() => {
-        initGraph();
-      });
-    };
-    
-    scheduleInit();
-    
+  // D3 initialization pattern
+  useEffect(() => {
+    if (!displayData) return;
+    initGraph();
     return () => {
       if (simulationRef.current) {
         simulationRef.current.stop();
-      }
-      if (animationId) {
-        cancelAnimationFrame(animationId);
       }
     };
   }, [initGraph]);
@@ -466,9 +466,9 @@ export const KnowledgeGraphPanorama: React.FC = () => {
           ))}
         </div>
       </CardHeader>
-      <CardContent className="flex-1 min-h-0 p-0">
-        <div ref={containerRef} className="relative w-full h-full min-h-[500px] bg-slate-50">
-          <svg ref={svgRef} className="w-full h-full block" />
+      <CardContent className="flex-1 min-h-0 p-0 overflow-hidden">
+        <div ref={containerRef} className="relative w-full h-full min-h-[500px] bg-slate-50 overflow-hidden">
+          <svg ref={svgRef} className="w-full block" style={{ height: '100%', minHeight: 0, display: 'block', overflow: 'hidden' }} />
           {selectedNode && (
             <div className="absolute bottom-4 left-4 right-4 bg-white/95 backdrop-blur rounded-lg shadow-lg p-4 border border-slate-200 max-w-md">
               <div className="flex items-start justify-between">

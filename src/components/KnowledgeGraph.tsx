@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo, useLayoutEffect } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import * as d3 from 'd3';
 import type { KnowledgeNode, KnowledgeLink, KnowledgeGraph as KG } from '@/types';
 import { ZoomIn, ZoomOut, Maximize, RotateCcw, Info } from 'lucide-react';
@@ -154,26 +154,24 @@ const svgRef = useRef<SVGSVGElement>(null);
       if (containerRef.current) {
         const containerWidth = containerRef.current.clientWidth;
         const containerHeight = containerRef.current.clientHeight;
-        if (containerWidth > 0 && containerHeight > 0) {
+        // Only update if dimensions actually changed
+        if (containerWidth > 0 && containerHeight > 0 && 
+            (dimensions.width !== containerWidth || dimensions.height !== containerHeight)) {
           setDimensions({ width: containerWidth, height: containerHeight });
         }
       }
     };
 
+    // Only run once on mount, not with ResizeObserver (to avoid infinite loops)
     updateDimensions();
-    const observer = new ResizeObserver(updateDimensions);
-    if (containerRef.current) {
-      observer.observe(containerRef.current);
-    }
-    return () => observer.disconnect();
-  }, [width, height]);
+  }, []); // Empty deps - only check on mount
 
   const initGraph = useCallback(() => {
     if (!svgRef.current || data.nodes.length === 0) return;
 
     let graphWidth = dimensions.width;
     let graphHeight = dimensions.height;
-    
+
     if (isFullscreen && document.fullscreenElement) {
       graphWidth = window.innerWidth - 40;
       graphHeight = window.innerHeight - 120;
@@ -187,7 +185,7 @@ const svgRef = useRef<SVGSVGElement>(null);
 
     // 更新 SVG 尺寸
     svg.attr('width', graphWidth).attr('height', graphHeight);
-    
+
     const nodeMap = new Map(data.nodes.map(n => [n.id, n]));
 
     const processedLinks = validLinks.map(link => ({
@@ -379,27 +377,15 @@ const svgRef = useRef<SVGSVGElement>(null);
     });
   }, [data, getGraphDimensions, onNodeClick, validLinks, isFullscreen, dimensions]);
 
-  // Initialize graph when dependencies change - using useLayoutEffect to avoid setState issues
-  useLayoutEffect(() => {
-    let animationId: number;
-    
-    const scheduleInit = () => {
-      animationId = requestAnimationFrame(() => {
-        initGraph();
-      });
-    };
-    
-    scheduleInit();
-    
+  // D3 initialization pattern - called only once on mount
+  useEffect(() => {
+    initGraph();
     return () => {
       if (simulationRef.current) {
         simulationRef.current.stop();
       }
-      if (animationId) {
-        cancelAnimationFrame(animationId);
-      }
     };
-  }, [initGraph]);
+  }, []);
 
   const handleZoomIn = useCallback(() => {
     if (!svgRef.current || !zoomBehaviorRef.current) return;
@@ -496,11 +482,12 @@ const svgRef = useRef<SVGSVGElement>(null);
             ))}
           </div>
         </CardHeader>
-        <CardContent className="p-0 flex-1 min-h-0">
-          <div className="relative w-full h-full">
+        <CardContent className="p-0 flex-1 min-h-0 overflow-hidden">
+          <div className="relative w-full h-full overflow-hidden">
             <svg
               ref={svgRef}
-              className="bg-slate-50 w-full h-full block"
+              className="bg-slate-50 w-full block"
+              style={{ display: 'block', overflow: 'hidden', height: '100%', minHeight: 0 }}
             />
             {selectedNode && (
               <div className="absolute bottom-4 left-4 right-4 bg-white/95 backdrop-blur rounded-lg shadow-lg p-4 border border-slate-200">
