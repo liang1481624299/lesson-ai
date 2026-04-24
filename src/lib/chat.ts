@@ -91,6 +91,35 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
   }
 };
 
+// 调用国平台资源查询接口
+export const queryNationalResources = async (
+  topic: string,
+  nResults: number = 5
+): Promise<{ 国平台资源: Array<{ name: string; url: string; description: string; type: string }>; 其他科普资源: Array<{ name: string; url: string; description: string; type: string }> }> => {
+  try {
+    const response = await fetch('/api/resource/query-national-resources', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        topic,
+        n_results: nResults,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`资源查询失败: ${response.status}`);
+    }
+
+    const data = await response.json();
+    return data.resources || { 国平台资源: [], 其他科普资源: [] };
+  } catch (error) {
+    console.error('国平台资源查询接口调用失败:', error);
+    return { 国平台资源: [], 其他科普资源: [] };
+  }
+};
+
 // 调用知识图谱查询接口
 export const invokeChromaQuery = async (
   queries: string[],

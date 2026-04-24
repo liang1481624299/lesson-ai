@@ -26,7 +26,7 @@ import { toast } from 'sonner';
 import { KnowledgeGraph as KnowledgeGraphComponent } from './KnowledgeGraph';
 import { getSession } from '@/lib/session';
 import { invokeAgent, invokeNavigatorWithKG, savePrepPlan, updatePrepPlan, type AgentType } from '@/lib/agent';
-import { extractJsonFromResponse } from '@/lib/chat';
+import { extractJsonFromResponse, queryNationalResources } from '@/lib/chat';
 
 // 默认回复模板
 const DEFAULT_REPLIES = {
@@ -143,6 +143,8 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
   const [finalDesign, setFinalDesign] = useState<TeachingDesign | null>(loadState().finalDesign);
   const [isSaving, setIsSaving] = useState(false);
   const [planId, setPlanId] = useState<string | undefined>(prepPlanId);
+  const [resourceUrls, setResourceUrls] = useState<Record<string, string>>({});
+  const [nationalResources, setNationalResources] = useState<{ 国平台资源: Array<{ name: string; url: string; description: string; type: string }>; 其他科普资源: Array<{ name: string; url: string; description: string; type: string }> }>({ 国平台资源: [], 其他科普资源: [] });
 
   // 用于跟踪当前正在进行的API请求
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -158,6 +160,47 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
       finalDesign,
     });
   }, [currentStep, topic, agentOutputs, feedback, collaboratorMessages, finalDesign]);
+
+  // 当designer输出加载完成后，查询国平台资源
+  useEffect(() => {
+    const fetchNationalResources = async () => {
+      const designerOutput = agentOutputs.designer;
+      if (designerOutput && topic) {
+        // 调用新的 API 查询国平台资源
+        const resources = await queryNationalResources(topic, 6);
+
+        // 检查是否有任何分组的资源
+        const hasResources = resources.国平台资源?.length > 0 || resources.其他科普资源?.length > 0;
+        if (hasResources) {
+          // 存储完整的资源列表
+          setNationalResources(resources);
+          
+          // 构建资源映射（包含URL）
+          const urlMap: Record<string, string> = {};
+          [...(resources.国平台资源 || []), ...(resources.其他科普资源 || [])].forEach((res: any) => {
+            if (res.name && res.url) {
+              // 使用资源名称作为key存储URL
+              urlMap[res.name] = res.url;
+            }
+          });
+
+          // 更新资源URL映射
+          if (Object.keys(urlMap).length > 0) {
+            setResourceUrls(prev => ({ ...prev, ...urlMap }));
+          }
+
+          const totalCount = (resources.国平台资源?.length || 0) + (resources.其他科普资源?.length || 0);
+          console.log(`成功从数据库查询到 ${totalCount} 个国平台资源`);
+          console.log('查询到的资源:', resources);
+        } else {
+          console.log('未查询到国平台资源');
+          setNationalResources({ 国平台资源: [], 其他科普资源: [] });
+        }
+      }
+    };
+
+    fetchNationalResources();
+  }, [agentOutputs.designer, topic]);
 
   // 重新备课函数
   const handleRestartPrep = useCallback(() => {
@@ -738,22 +781,104 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
 
             {/* 资源推荐 */}
             <div>
-              <h4 className="font-medium mb-2">国家平台资源</h4>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                {output.resources.map((res: any) => (
-                  <Card key={res.id}>
-                    <CardContent className="py-1">
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <p className="font-medium">{res.name}</p>
-                          <p className="text-sm text-slate-500">{res.description}</p>
-                        </div>
-                        <Badge variant="outline">{res.type}</Badge>
-                      </div>
-                    </CardContent>
-                  </Card>
-                ))}
-              </div>
+              {/* 国平台资源 */}
+              {nationalResources.国平台资源?.length > 0 && (
+                <>
+                  <h4 className="font-medium mb-2">国平台资源</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
+                    {nationalResources.国平台资源.map((res, index) => (
+                      <Card
+                        key={`national-${index}`}
+                        className="cursor-pointer hover:bg-slate-50 transition-colors"
+                        onClick={() => {
+                          const url = res.url;
+                          if (url) {
+                            window.open(url, '_blank', 'noopener,noreferrer');
+                          } else {
+                            window.open(`https://www.eduyun.cn`, '_blank', 'noopener,noreferrer');
+                          }
+                        }}
+                      >
+                        <CardContent className="py-1">
+                          <div className="flex items-start justify-between">
+                            <div>
+                              <p className="font-medium">{res.name}</p>
+                              <p className="text-sm text-slate-500">{res.description}</p>
+                            </div>
+                            <Badge variant="outline">{res.type}</Badge>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                </>
+              )}
+              
+              {/* 其他科普资源 */}
+              {nationalResources.其他科普资源?.length > 0 && (
+                <>
+                  <h4 className="font-medium mb-2">其他科普资源</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-4">
+                    {nationalResources.其他科普资源.map((res, index) => (
+                      <Card
+                        key={`other-${index}`}
+                        className="cursor-pointer hover:bg-slate-50 transition-colors"
+                        onClick={() => {
+                          const url = res.url;
+                          if (url) {
+                            window.open(url, '_blank', 'noopener,noreferrer');
+                          } else {
+                            window.open(`https://www.eduyun.cn`, '_blank', 'noopener,noreferrer');
+                          }
+                        }}
+                      >
+                        <CardContent className="py-1">
+                          <div className="flex items-start justify-between">
+                            <div>
+                              <p className="font-medium">{res.name}</p>
+                              <p className="text-sm text-slate-500">{res.description}</p>
+                            </div>
+                            <Badge variant="outline">{res.type}</Badge>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                </>
+              )}
+              
+              {/* 如果都没有，显示后备资源 */}
+              {nationalResources.国平台资源?.length === 0 && nationalResources.其他科普资源?.length === 0 && output.resources?.length > 0 && (
+                <>
+                  <h4 className="font-medium mb-2">推荐资源</h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {output.resources.map((res: any) => (
+                      <Card
+                        key={res.id}
+                        className="cursor-pointer hover:bg-slate-50 transition-colors"
+                        onClick={() => {
+                          const url = resourceUrls[res.name];
+                          if (url) {
+                            window.open(url, '_blank', 'noopener,noreferrer');
+                          } else {
+                            window.open(`https://www.eduyun.cn`, '_blank', 'noopener,noreferrer');
+                          }
+                        }}
+                      >
+                        <CardContent className="py-1">
+                          <div className="flex items-start justify-between">
+                            <div>
+                              <p className="font-medium">{res.name}</p>
+                              <p className="text-sm text-slate-500">{res.description}</p>
+                            </div>
+                            <Badge variant="outline">{res.type}</Badge>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
 
             {/* 反馈输入 */}
