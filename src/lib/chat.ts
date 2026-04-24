@@ -148,7 +148,7 @@ xx年级/学段的xx主题培养学生什么核心素养和能力
   "gradeSuggestions": {"小学": "小学学段建议", "初中": "初中学段建议", "高中": "高中学段建议"},
   "keyConcepts": ["关键概念1", "关键概念2"],
   "subjectConnections": [{"subject": "学科", "concepts": ["概念1", "概念2"]}],
-  "questions": ["固定格式问题/简短问题"]
+  "questions": ["问题1", "问题2", "……"]
 }`,
 
   second: (topic: string, nodes: string) =>
