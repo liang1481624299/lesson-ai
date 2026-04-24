@@ -94,20 +94,16 @@ export const KnowledgeGraphPanorama: React.FC = () => {
   const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [zoom, setZoom] = useState(1);
   const [data, setData] = useState<{ nodes: GraphNode[]; links: GraphLink[] } | null>(null);
-  const [filteredData, setFilteredData] = useState<{ nodes: GraphNode[]; links: GraphLink[] } | null>(null);
   const [dimensions, setDimensions] = useState({ width: 1200, height: 700 });
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, _setIsFullscreen] = useState(false);
+  const setIsFullscreen = (value: boolean) => _setIsFullscreen(value);
 
-  // 过滤数据：当搜索词变化时，只显示匹配的节点及其关联节点
-  useEffect(() => {
-    if (!data) return;
-    
-    if (!searchTerm.trim()) {
-      setFilteredData(null);
-      return;
-    }
+  // 使用过滤后的数据或原始数据
+  const displayData = useMemo(() => {
+    if (!data) return null;
+    if (!searchTerm.trim()) return data;
     
     const term = searchTerm.toLowerCase();
     const matchingNodes = new Set<string>();
@@ -129,7 +125,6 @@ export const KnowledgeGraphPanorama: React.FC = () => {
       
       if (matchingNodes.has(sourceId) || matchingNodes.has(targetId)) {
         matchingLinks.push(l);
-        // 如果关联节点不在匹配集中，也添加进来
         if (matchingNodes.has(sourceId) && !matchingNodes.has(targetId)) {
           const targetNode = data.nodes.find(n => n.id === targetId);
           if (targetNode && !matchingNodeData.find(n => n.id === targetId)) {
@@ -145,11 +140,8 @@ export const KnowledgeGraphPanorama: React.FC = () => {
       }
     });
     
-    setFilteredData({ nodes: matchingNodeData, links: matchingLinks });
+    return { nodes: matchingNodeData, links: matchingLinks };
   }, [data, searchTerm]);
-
-  // 使用过滤后的数据渲染图表
-  const displayData = filteredData || data;
   
   const nodeMap = useMemo(() => new Map(displayData?.nodes.map(n => [n.id, n]) || []), [displayData]);
   const validLinks = useMemo(() => {
@@ -352,9 +344,9 @@ export const KnowledgeGraphPanorama: React.FC = () => {
 
       node.attr('transform', d => `translate(${d.x || 0},${d.y || 0})`);
     });
-  }, [data, validLinks, getGraphDimensions]);
+}, [data, validLinks, getGraphDimensions, displayData, isFullscreen, dimensions]);
 
-useEffect(() => {
+  useEffect(() => {
     initGraph();
     return () => {
       if (simulationRef.current) {

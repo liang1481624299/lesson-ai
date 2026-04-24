@@ -377,7 +377,7 @@ const svgRef = useRef<SVGSVGElement>(null);
 
       node.attr('transform', (d) => `translate(${d.x || 0},${d.y || 0})`);
     });
-  }, [data, getGraphDimensions, onNodeClick, validLinks]);
+  }, [data, getGraphDimensions, onNodeClick, validLinks, isFullscreen, dimensions]);
 
   useEffect(() => {
     initGraph();
