@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo, useLayoutEffect } from 'react';
 import * as d3 from 'd3';
 import { ZoomIn, ZoomOut, Maximize, RotateCcw, Info, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -198,10 +198,6 @@ export const KnowledgeGraphPanorama: React.FC = () => {
 
   const initGraph = useCallback(() => {
     if (!svgRef.current || !displayData || displayData.nodes.length === 0) return;
-    
-    // 重置缩放
-    setZoom(1);
-    setSelectedNode(null);
 
     const { width: graphWidth, height: graphHeight } = getGraphDimensions();
     const svg = d3.select(svgRef.current);
@@ -355,16 +351,19 @@ export const KnowledgeGraphPanorama: React.FC = () => {
 
       node.attr('transform', d => `translate(${d.x || 0},${d.y || 0})`);
     });
-}, [data, validLinks, getGraphDimensions, displayData, isFullscreen, dimensions]);
+}, [displayData, getGraphDimensions, validLinks]);
 
-  // D3 initialization pattern
-  useEffect(() => {
-    if (!displayData) return;
-    initGraph();
+  // Schedule graph initialization after layout to avoid effect-time state churn.
+  useLayoutEffect(() => {
+    const animationId = requestAnimationFrame(() => {
+      initGraph();
+    });
+
     return () => {
       if (simulationRef.current) {
         simulationRef.current.stop();
       }
+      cancelAnimationFrame(animationId);
     };
   }, [initGraph]);
 

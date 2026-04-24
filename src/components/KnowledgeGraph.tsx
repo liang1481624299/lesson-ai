@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo, useLayoutEffect } from 'react';
 import * as d3 from 'd3';
 import type { KnowledgeNode, KnowledgeLink, KnowledgeGraph as KG } from '@/types';
 import { ZoomIn, ZoomOut, Maximize, RotateCcw, Info } from 'lucide-react';
@@ -131,40 +131,30 @@ const svgRef = useRef<SVGSVGElement>(null);
     console.warn(`过滤了 ${data.links.length - validLinks.length} 条无效的link`);
   }
 
-  // 获取实际的图表尺寸
-  const getGraphDimensions = useCallback(() => {
-    if (isFullscreen && document.fullscreenElement) {
-      return {
-        width: window.innerWidth - 40,
-        height: window.innerHeight - 120,
-      };
-    }
-    if (containerRef.current) {
-      return {
-        width: containerRef.current.clientWidth,
-        height: containerRef.current.clientHeight,
-      };
-    }
-    return { width: 800, height: 500 };
-  }, [isFullscreen]);
-
   // Update dimensions when container is available
   useEffect(() => {
     const updateDimensions = () => {
       if (containerRef.current) {
         const containerWidth = containerRef.current.clientWidth;
         const containerHeight = containerRef.current.clientHeight;
-        // Only update if dimensions actually changed
-        if (containerWidth > 0 && containerHeight > 0 && 
-            (dimensions.width !== containerWidth || dimensions.height !== containerHeight)) {
-          setDimensions({ width: containerWidth, height: containerHeight });
+        if (containerWidth > 0 && containerHeight > 0) {
+          setDimensions((previous) => {
+            if (previous.width === containerWidth && previous.height === containerHeight) {
+              return previous;
+            }
+            return { width: containerWidth, height: containerHeight };
+          });
         }
       }
     };
 
-    // Only run once on mount, not with ResizeObserver (to avoid infinite loops)
     updateDimensions();
-  }, []); // Empty deps - only check on mount
+    const observer = new ResizeObserver(updateDimensions);
+    if (containerRef.current) {
+      observer.observe(containerRef.current);
+    }
+    return () => observer.disconnect();
+  }, [width, height]);
 
   const initGraph = useCallback(() => {
     if (!svgRef.current || data.nodes.length === 0) return;
@@ -375,17 +365,21 @@ const svgRef = useRef<SVGSVGElement>(null);
 
       node.attr('transform', (d) => `translate(${d.x || 0},${d.y || 0})`);
     });
-  }, [data, getGraphDimensions, onNodeClick, validLinks, isFullscreen, dimensions]);
+  }, [data, onNodeClick, validLinks, isFullscreen, dimensions]);
 
-  // D3 initialization pattern - called only once on mount
-  useEffect(() => {
-    initGraph();
+  // Schedule graph initialization after layout so DOM dimensions are ready.
+  useLayoutEffect(() => {
+    const animationId = requestAnimationFrame(() => {
+      initGraph();
+    });
+
     return () => {
       if (simulationRef.current) {
         simulationRef.current.stop();
       }
+      cancelAnimationFrame(animationId);
     };
-  }, []);
+  }, [initGraph]);
 
   const handleZoomIn = useCallback(() => {
     if (!svgRef.current || !zoomBehaviorRef.current) return;
