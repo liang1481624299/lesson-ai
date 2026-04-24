@@ -39,8 +39,8 @@
   - `ONEPANEL_SSH_HOST`
   - `ONEPANEL_SSH_USER`
   - `ONEPANEL_SSH_KEY`
-  - `ONEPANEL_GIT_USERNAME` optional, used only when server cannot directly pull repository and HTTPS token clone is required
-  - `ONEPANEL_GIT_TOKEN` optional, used with `ONEPANEL_GIT_USERNAME`
+  - `ONEPANEL_GIT_USERNAME` optional, used when server cannot directly pull repository and HTTPS token access is required
+  - `ONEPANEL_GIT_TOKEN` optional, used with `ONEPANEL_GIT_USERNAME` for both first-time clone and later `git fetch` updates
 
 ## Local build performance notes
 
