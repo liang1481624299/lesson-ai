@@ -9,3 +9,8 @@ build/
 *.env
 *.sqlite3
 user_auth.db
+chroma_excel_db/
+chroma_kg_db/
+~$*.xlsx
+add_teaching_designs.py
+check_data.py
