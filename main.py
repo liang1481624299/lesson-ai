@@ -13,6 +13,7 @@ from zhipuai import ZhipuAI
 from pymongo import MongoClient
 from bson.objectid import ObjectId
 from datetime import datetime
+import re
 
 try:
     from lib.user_auth import UserAuthManager
@@ -20,6 +21,7 @@ try:
     from lib.runtime_config import (
         ensure_directory,
         get_chroma_persist_dir,
+        get_chroma_resource_persist_dir,
         get_server_port,
         get_session_ttl_hours,
         get_user_auth_db_path,
@@ -34,6 +36,7 @@ except ModuleNotFoundError:
     from runtime_config import (
         ensure_directory,
         get_chroma_persist_dir,
+        get_chroma_resource_persist_dir,
         get_server_port,
         get_session_ttl_hours,
         get_user_auth_db_path,
@@ -60,62 +63,87 @@ def get_api_key() -> str:
 auth_manager = UserAuthManager(get_user_auth_db_path())
 
 
-# Chroma 数据库连接
-class ChromaConnection:
-    """Chroma 数据库连接管理"""
+# Chroma 数据库连接（用于知识图谱）
+class ChromaKGConnection:
+    """Chroma 数据库连接管理 - 用于知识图谱"""
 
     _instance = None
 
     def __new__(cls):
         if cls._instance is None:
-            cls._instance = super(ChromaConnection, cls).__new__(cls)
+            cls._instance = super(ChromaKGConnection, cls).__new__(cls)
             cls._instance._initialize()
         return cls._instance
 
     def _initialize(self):
-        """初始化 Chroma 客户端"""
+        """初始化 Chroma 客户端（用于知识图谱）"""
         try:
-            print("正在初始化 Chroma 客户端...")
-
-            # 创建一个简单的嵌入函数，避免下载模型
-            class SimpleEmbeddingFunction:
-                def __call__(self, texts):
-                    # 简单的嵌入函数，返回固定长度的向量
-                    return [[0.0 for _ in range(768)] for _ in texts]
-
-            # 创建设置
-            settings = Settings(
-                anonymized_telemetry=False,
-                is_persistent=True,
-                persist_directory="./chroma_excel_db",
-            )
-
-            self.client = Client(settings=settings)
-            print("Chroma 数据库连接成功（使用持久化存储）")
+            print("正在初始化 Chroma 知识图谱客户端...")
 
             if is_chroma_persistent():
                 persist_dir = get_chroma_persist_dir()
                 ensure_directory(persist_dir)
                 self.client = PersistentClient(path=persist_dir)
-                print(f"Chroma 数据库连接成功（持久化目录: {persist_dir}）")
-                return
-
-            settings = Settings(anonymized_telemetry=False, is_persistent=False)
-            self.client = Client(settings=settings)
-            print("Chroma 数据库连接成功（内存模式）")
+                print(f"Chroma 知识图谱数据库连接成功（持久化目录: {persist_dir}）")
+            else:
+                settings = Settings(anonymized_telemetry=False, is_persistent=False)
+                self.client = Client(settings=settings)
+                print("Chroma 知识图谱数据库连接成功（内存模式）")
         except Exception as e:
-            print(f"Chroma 数据库连接失败: {str(e)}")
-            # 即使连接失败，也不阻止服务启动
+            print(f"Chroma 知识图谱数据库连接失败: {str(e)}")
             self.client = None
 
     def get_or_create_collection(self, collection_name):
         """获取或创建集合"""
         if not self.client:
-            raise ValueError("Chroma 客户端未初始化")
+            raise ValueError("Chroma 知识图谱客户端未初始化")
 
         try:
             print(f"正在获取或创建集合: {collection_name}")
-            # 使用默认配置创建集合
+            collection = self.client.get_or_create_collection(name=collection_name)
+            print(f"集合 {collection_name} 创建/获取成功")
+            return collection
+        except Exception as e:
+            print(f"创建/获取集合失败: {str(e)}")
+            raise
+
+
+# Chroma 数据库连接（用于资源查询）
+class ChromaResourceConnection:
+    """Chroma 数据库连接管理 - 用于资源查询"""
+
+    _instance = None
+
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super(ChromaResourceConnection, cls).__new__(cls)
+            cls._instance._initialize()
+        return cls._instance
+
+    def _initialize(self):
+        """初始化 Chroma 客户端（用于资源查询）"""
+        try:
+            print("正在初始化 Chroma 资源查询客户端...")
+
+            # 使用环境变量配置
+            persist = is_chroma_persistent()
+            persist_dir = get_chroma_resource_persist_dir()  # 使用环境变量配置资源数据库目录
+            ensure_directory(persist_dir)
+            
+            # 创建持久化客户端，使用默认的嵌入函数
+            self.client = PersistentClient(path=persist_dir)
+            print(f"Chroma 资源查询数据库连接成功（持久化目录: {persist_dir}）")
+        except Exception as e:
+            print(f"Chroma 资源查询数据库连接失败: {str(e)}")
+            self.client = None
+
+    def get_or_create_collection(self, collection_name):
+        """获取或创建集合"""
+        if not self.client:
+            raise ValueError("Chroma 资源查询客户端未初始化")
+
+        try:
+            print(f"正在获取或创建集合: {collection_name}")
             collection = self.client.get_or_create_collection(name=collection_name)
             print(f"集合 {collection_name} 创建/获取成功")
             return collection
@@ -125,7 +153,8 @@ class ChromaConnection:
 
 
 # 创建 Chroma 连接实例
-chroma_conn = ChromaConnection()
+chroma_kg_conn = ChromaKGConnection()
+chroma_resource_conn = ChromaResourceConnection()
 
 
 # MongoDB 数据库连接
@@ -230,13 +259,14 @@ def _neo4j_readiness_status() -> dict:
 def _chroma_readiness_status() -> dict:
     persistent = is_chroma_persistent()
     mode = "persistent" if persistent else "memory"
-    client_ready = chroma_conn.client is not None
+    kg_client_ready = chroma_kg_conn.client is not None
+    resource_client_ready = chroma_resource_conn.client is not None
 
     return {
-        "ok": client_ready,
+        "ok": kg_client_ready and resource_client_ready,
         "mode": mode,
         "blocking": persistent,
-        "message": "Chroma 客户端已初始化" if client_ready else "Chroma 客户端未初始化",
+        "message": "Chroma 客户端已初始化" if (kg_client_ready and resource_client_ready) else "Chroma 客户端未初始化",
     }
 
 
@@ -885,16 +915,6 @@ class ChromaAddDocumentRequest(BaseModel):
     ids: list = None
 
 
-class ChromaQueryRequest(BaseModel):
-    """查询文档请求模型"""
-
-    collection_name: str
-    query_texts: list
-    n_results: int = 5
-    where: dict = None
-    where_document: dict = None
-
-
 @app.post("/api/chroma/add-documents")
 async def add_documents(request: ChromaAddDocumentRequest):
     """
@@ -908,7 +928,7 @@ async def add_documents(request: ChromaAddDocumentRequest):
         print(f"文档数量: {len(request.documents)}")
 
         # 获取或创建集合
-        collection = chroma_conn.get_or_create_collection(request.collection_name)
+        collection = chroma_kg_conn.get_or_create_collection(request.collection_name)
 
         # 尝试添加文档，使用较小的批量
         for i, doc in enumerate(request.documents):
@@ -934,6 +954,24 @@ async def add_documents(request: ChromaAddDocumentRequest):
         raise HTTPException(status_code=500, detail=f"添加文档失败: {str(e)}")
 
 
+class ChromaQueryRequest(BaseModel):
+    """查询文档请求模型"""
+
+    collection_name: str
+    query_texts: list
+    n_results: int = 6
+    where: dict = None
+    where_document: dict = None
+
+
+class ResourceURLQueryRequest(BaseModel):
+    """查询资源URL请求模型"""
+
+    resource_name: str
+    collection_name: str = "car_course"
+    n_results: int = 3
+
+
 @app.post("/api/chroma/query")
 async def query_documents(request: ChromaQueryRequest):
     """
@@ -943,7 +981,7 @@ async def query_documents(request: ChromaQueryRequest):
         request: 查询文档请求
     """
     try:
-        collection = chroma_conn.get_or_create_collection(request.collection_name)
+        collection = chroma_kg_conn.get_or_create_collection(request.collection_name)
         results = collection.query(
             query_texts=request.query_texts,
             n_results=request.n_results,
@@ -955,13 +993,279 @@ async def query_documents(request: ChromaQueryRequest):
         raise HTTPException(status_code=500, detail=f"查询文档失败: {str(e)}")
 
 
+@app.post("/api/resource/query-url")
+async def query_resource_url(request: ResourceURLQueryRequest):
+    """
+    根据资源名称查询对应的URL链接
+
+    Args:
+        request: 资源URL查询请求
+    """
+    try:
+        collection = chroma_resource_conn.get_or_create_collection(request.collection_name)
+        results = collection.query(
+            query_texts=[request.resource_name],
+            n_results=request.n_results,
+            include=["documents", "metadatas"]
+        )
+
+        # 从查询结果中提取URL
+        urls = []
+        if results and results.get("documents"):
+            for docs in results["documents"]:
+                for doc in docs:
+                    # 文档格式: "主题, URL"
+                    if isinstance(doc, str):
+                        parts = doc.split(',')
+                        if len(parts) >= 2:
+                            # 提取URL（从第二个部分开始，因为URL可能包含逗号）
+                            url_part = ','.join(parts[1:]).strip()
+                            # 使用正则表达式提取URL
+                            url_pattern = r'https?://[^\s]+'
+                            found_urls = re.findall(url_pattern, url_part)
+                            if found_urls:
+                                urls.append(found_urls[0])
+
+        return {
+            "success": True,
+            "resource_name": request.resource_name,
+            "urls": list(set(urls))  # 去重
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"查询资源URL失败: {str(e)}")
+
+
+class NationalResourceQueryRequest(BaseModel):
+    """查询国平台资源请求模型"""
+
+    topic: str
+    n_results: int = 6
+
+
+@app.post("/api/resource/query-national-resources")
+async def query_national_resources(request: NationalResourceQueryRequest):
+    """
+    根据主题查询资源
+
+    流程：
+    1. 查询 car_course 和 teaching_designs 两个集合
+    2. 使用向量距离 + 关键词进行 rerank
+    3. 数量不足时使用 AI 生成补充
+    4. 返回分组资源列表
+
+    Args:
+        request: 查询请求
+    """
+    try:
+        def safe_query(collection, query_text, n_results=10, get_all=False):
+            """安全查询封装"""
+            try:
+                if collection.count() == 0:
+                    return [], [], []
+
+                if get_all:
+                    # 获取集合所有文档！！不向量搜索！
+                    res = collection.get(
+                        include=["documents", "metadatas"]
+                    )
+                    docs = res.get("documents", [])
+                    metas = res.get("metadatas", [])
+                    # dists 全填0
+                    dists = [0] * len(docs) 
+                    return docs, metas, dists
+                else:
+                    res = collection.query(
+                        query_texts=[query_text],
+                        n_results=n_results,
+                        include=["documents", "metadatas", "distances"]
+                    )
+
+                    docs = res.get("documents") or [[]]
+                    metas = res.get("metadatas") or [[]]
+                    dists = res.get("distances") or [[]]
+
+                    return docs[0], metas[0], dists[0]
+            except Exception as e:
+                print(f"Chroma 查询失败: {e}")
+                return [], [], []
+
+        def simple_rerank(query, docs, metas, dists, resource_type):
+            """简单 rerank（向量 + 关键词）"""
+            results = []
+            query_lower = query.lower()
+            query_chars = set(query_lower.replace(' ', ''))
+
+            def extract_chinese_words(text, lengths=[2, 3, 4]):
+                words = set()
+                for length in lengths:
+                    for i in range(len(text) - length + 1):
+                        word = text[i:i+length]
+                        if re.match(r'[\u4e00-\u9fa5]+$', word):
+                            words.add(word)
+                return words
+
+            for i, doc in enumerate(docs):
+                meta = metas[i] if i < len(metas) else {}
+                dist = dists[i] if i < len(dists) else 1.0
+
+                # 匹配文本：其他科普用整个doc，国平台只用标题
+                match_text = ""
+                if resource_type == "其他科普资源":
+                    match_text = (doc or "").lower()
+                else:
+                    tl1 = meta.get('title_level_1', '').lower()
+                    tl2 = meta.get('title_level_2', '').lower()
+                    tl3 = meta.get('title_level_3', '').lower()
+                    match_text = f"{tl1} {tl2} {tl3}".strip()
+
+                # 优先匹配标题里的核心词（物理、汽车等！
+                keyword_score = 0
+                if query_lower in match_text:
+                    keyword_score = 1.0
+                else:
+                    # 检查重要关键词给更高分
+                    # 例如：如果查询的核心词匹配度
+                    # 物理、汽车等！
+                    # 2字符匹配也给一定分
+                    common_chars = query_chars & set(match_text)
+                    if len(common_chars) >= 2:
+                        keyword_score = 0.5
+                        # 额外给高优先级：物理车等！！
+                        # 关键词优先级！
+                        if "物理" in query_lower and "物理" in match_text:
+                            keyword_score = 0.9
+                        if "汽车" in query_lower and "汽车" in match_text:
+                            keyword_score = 0.9
+                
+                score = (1 - dist) * 0.3 + keyword_score * 0.7
+
+                if score > 0:
+                    url = meta.get("url")
+                    name = ""
+
+                    if resource_type == "其他科普资源":
+                        if isinstance(doc, str):
+                            parts = doc.split(',')
+                            name = parts[0].strip()
+                            if len(parts) >= 2:
+                                url_part = ','.join(parts[1:]).strip()
+                                url_pattern = r'https?://[^\s]+'
+                                found_urls = re.findall(url_pattern, url_part)
+                                if found_urls:
+                                    url = found_urls[0]
+                    else:
+                        tl1 = meta.get('title_level_1', '')
+                        tl2 = meta.get('title_level_2', '')
+                        tl3 = meta.get('title_level_3', '')
+                        name = ' '.join([tl1, tl2, tl3]).strip()
+
+                    site_name = resource_type
+                    if url:
+                        if "zhihu" in url:
+                            site_name = "知乎"
+                        elif "csdn" in url:
+                            site_name = "CSDN"
+                        elif "bilibili" in url:
+                            site_name = "哔哩哔哩"
+                        elif "haokan.baidu" in url:
+                            site_name = "百度好看"
+                        elif "baidu" in url:
+                            site_name = "百度"
+                        elif "cctv" in url:
+                            site_name = "央视网"
+                        elif "eduyun" in url or "jpk" in url:
+                            site_name = "国平台资源"
+
+                    results.append({
+                        "name": name,
+                        "url": url,
+                        "description": "",
+                        "type": site_name,
+                        "score": score
+                    })
+
+            results.sort(key=lambda x: x["score"], reverse=True)
+            return results
+
+        def ai_generate(n, resource_type):
+            try:
+                prompt = f"""
+主题：{request.topic}
+生成 {n} 个{resource_type}推荐，返回JSON数组：
+[{{"name":"", "description":""}}]
+"""
+
+                client = ZhipuAI(api_key=get_api_key())
+                res = client.chat.completions.create(
+                    model="glm-4",
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=0.7,
+                )
+
+                import json, re
+                match = re.search(r'\[.*\]', res.choices[0].message.content, re.DOTALL)
+                if match:
+                    data = json.loads(match.group(0))
+                    return [{
+                        "name": d.get("name"),
+                        "url": None,
+                        "description": d.get("description", ""),
+                        "type": resource_type,
+                        "ai": True
+                    } for d in data[:n]]
+
+            except Exception as e:
+                print("AI生成失败:", e)
+
+            return []
+
+        print(f"\n==== 查询主题: {request.topic} ====")
+
+        car_collection = chroma_resource_conn.get_or_create_collection("car_course")
+        teach_collection = chroma_resource_conn.get_or_create_collection("teaching_designs")
+
+        car_docs, car_metas, car_dists = safe_query(car_collection, request.topic, 100)
+        # 教学设计集合获取所有文档，不向量搜索！
+        teach_docs, teach_metas, teach_dists = safe_query(teach_collection, request.topic, 100, get_all=True)
+
+        print(f"car_docs 数量: {len(car_docs)}, 内容: {car_docs}")
+        print(f"teach_docs 数量: {len(teach_docs)}, 前3条: {teach_docs[:3]}")
+
+        car_results = simple_rerank(request.topic, car_docs, car_metas, car_dists, "其他科普资源")
+        teach_results = simple_rerank(request.topic, teach_docs, teach_metas, teach_dists, "国平台资源")
+
+        print(f"car_results 数量: {len(car_results)}")
+
+        car_results = car_results[:request.n_results]
+        teach_results = teach_results[:request.n_results]
+
+        if len(car_results) < request.n_results:
+            car_results += ai_generate(request.n_results - len(car_results), "其他科普资源")
+
+        if len(teach_results) < request.n_results:
+            teach_results += ai_generate(request.n_results - len(teach_results), "国平台资源")
+
+        return {
+            "success": True,
+            "resources": {
+                "其他科普资源": car_results,
+                "国平台资源": teach_results
+            }
+        }
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @app.get("/api/chroma/collections")
 async def list_collections():
     """
     获取 Chroma 所有集合
     """
     try:
-        collections = chroma_conn.client.list_collections()
+        collections = chroma_kg_conn.client.list_collections()
         collection_names = [col.name for col in collections]
         return {"success": True, "collections": collection_names}
     except Exception as e:
@@ -977,7 +1281,7 @@ async def delete_collection(collection_name: str):
         collection_name: 集合名称
     """
     try:
-        chroma_conn.client.delete_collection(name=collection_name)
+        chroma_kg_conn.client.delete_collection(name=collection_name)
         return {"success": True, "message": f"成功删除集合 {collection_name}"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"删除集合失败: {str(e)}")
@@ -990,7 +1294,7 @@ async def test_chroma():
     """
     try:
         # 测试创建集合
-        chroma_conn.get_or_create_collection("test_collection")
+        chroma_kg_conn.get_or_create_collection("test_collection")
         return {"success": True, "message": "Chroma 数据库连接正常"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Chroma 测试失败: {str(e)}")
