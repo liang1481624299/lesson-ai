@@ -161,9 +161,9 @@ const svgRef = useRef<SVGSVGElement>(null);
   const initGraph = useCallback(() => {
     if (!svgRef.current || data.nodes.length === 0) return;
 
-    // 直接从容器获取最新尺寸，避免依赖 dimensions state
-    let graphWidth = dimensions.width;
-    let graphHeight = dimensions.height;
+    // 关键修复：完全从DOM直接读取尺寸，不依赖dimensions state，避免死循环和闭包陷阱
+    let graphWidth: number;
+    let graphHeight: number;
 
     if (isFullscreen && document.fullscreenElement) {
       graphWidth = window.innerWidth - 40;
@@ -172,6 +172,10 @@ const svgRef = useRef<SVGSVGElement>(null);
       const rect = containerRef.current.getBoundingClientRect();
       graphWidth = rect.width;
       graphHeight = Math.min(rect.height, 800); // 限制最大高度
+    } else {
+      // 降级方案：使用默认尺寸
+      graphWidth = 800;
+      graphHeight = 500;
     }
 
     const svg = d3.select(svgRef.current);
