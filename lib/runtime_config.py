@@ -59,5 +59,15 @@ def get_chroma_persist_dir() -> str:
     return "./chroma_excel_db"
 
 
+def get_chroma_resource_persist_dir() -> str:
+    """获取Chroma资源查询数据库的持久化目录"""
+    value = os.getenv("CHROMA_RESOURCE_PERSIST_DIR")
+    if value:
+        return value
+    if _running_in_container():
+        return "/data/chroma_excel_db"
+    return "./chroma_excel_db"
+
+
 def ensure_directory(path: str) -> None:
     Path(path).mkdir(parents=True, exist_ok=True)
