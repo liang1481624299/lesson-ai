@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo, useLayoutEffect } from 'react';
 import * as d3 from 'd3';
-import type { KnowledgeNode, KnowledgeLink, KnowledgeGraph as KG } from '@/types';
+import type { KnowledgeNode, KnowledgeGraph as KG } from '@/types';
 import { ZoomIn, ZoomOut, Maximize, RotateCcw, Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -112,12 +112,12 @@ export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
 const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const gRef = useRef<SVGGElement>(null);
-  const simulationRef = useRef<d3.Simulation<KnowledgeNode, KnowledgeLink> | null>(null);
+  const simulationRef = useRef<d3.Simulation<any, any> | null>(null);
   const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const [zoom, setZoom] = useState(1);
   const [selectedNode, setSelectedNode] = useState<KnowledgeNode | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [dimensions, setDimensions] = useState({ width, height });
+  const [, setDimensions] = useState({ width, height });
 
   // 验证数据：确保所有link引用的节点都存在
   const nodeMap = useMemo(() => new Map(data.nodes.map(n => [n.id, n])), [data.nodes]);
@@ -185,11 +185,12 @@ const svgRef = useRef<SVGSVGElement>(null);
     svg.attr('width', graphWidth).attr('height', graphHeight);
 
     // 为节点分配随机初始位置，避免所有节点重叠在(0,0)
-    const nodesWithPosition = data.nodes.map(node => ({
+    type PositionedNode = KnowledgeNode & { x: number; y: number; fx?: number | null; fy?: number | null };
+    const nodesWithPosition: PositionedNode[] = data.nodes.map(node => ({
       ...node,
       x: graphWidth / 2 + (Math.random() - 0.5) * graphWidth * 0.6,
       y: graphHeight / 2 + (Math.random() - 0.5) * graphHeight * 0.6,
-    }));
+    } as PositionedNode));
 
     // 关键修复：基于nodesWithPosition创建映射，确保连线引用的是带位置的节点对象
     const nodeMap = new Map(nodesWithPosition.map(n => [n.id, n]));
@@ -306,7 +307,7 @@ const svgRef = useRef<SVGSVGElement>(null);
       .attr('cursor', 'pointer')
       .call(
         d3
-          .drag<SVGGElement, KnowledgeNode>()
+          .drag<SVGGElement, PositionedNode>()
           .on('start', (event, d) => {
             if (!event.active && simulationRef.current) {
               simulationRef.current.alphaTarget(0.3).restart();
@@ -382,11 +383,15 @@ const svgRef = useRef<SVGSVGElement>(null);
 
     // 力导向模拟
     const simulation = d3
-      .forceSimulation<KnowledgeNode>(nodesWithPosition)
+      .forceSimulation<PositionedNode>(nodesWithPosition)
       .force(
         'link',
-        d3.forceLink<KnowledgeNode, KnowledgeLink>(processedLinks)
-          .id(d => d.id)
+        d3.forceLink<PositionedNode, d3.SimulationLinkDatum<PositionedNode>>(
+          // processedLinks 包含的 source/target 可能是 string 或 KnowledgeNode
+          // 运行时我们确保传入的是已带位置信息的节点，这里做类型断言以满足 d3 的泛型约束
+          processedLinks as unknown as d3.SimulationLinkDatum<PositionedNode>[]
+        )
+          .id(d => (d as any).id)
           .distance(200)
           .strength(0.5)
       )
