@@ -20,7 +20,7 @@ df = pd.read_excel(file_path)
 persist_dir = get_chroma_persist_dir()
 ensure_directory(persist_dir)
 client = chromadb.PersistentClient(path=persist_dir)
-collection = client.get_or_create_collection(name="excel_data")
+collection = client.get_or_create_collection(name="car_course")
 
 # 3. 准备数据并导入
 # 我们遍历每一行，将行数据转换为文本
