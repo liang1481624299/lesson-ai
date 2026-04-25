@@ -137,12 +137,14 @@ const svgRef = useRef<SVGSVGElement>(null);
       if (containerRef.current) {
         const containerWidth = containerRef.current.clientWidth;
         const containerHeight = containerRef.current.clientHeight;
-        if (containerWidth > 0 && containerHeight > 0) {
+        // 限制最大高度，防止无限增长
+        const boundedHeight = Math.min(containerHeight, 800);
+        if (containerWidth > 0 && boundedHeight > 0) {
           setDimensions((previous) => {
-            if (previous.width === containerWidth && previous.height === containerHeight) {
+            if (previous.width === containerWidth && previous.height === boundedHeight) {
               return previous;
             }
-            return { width: containerWidth, height: containerHeight };
+            return { width: containerWidth, height: boundedHeight };
           });
         }
       }
@@ -159,6 +161,7 @@ const svgRef = useRef<SVGSVGElement>(null);
   const initGraph = useCallback(() => {
     if (!svgRef.current || data.nodes.length === 0) return;
 
+    // 直接从容器获取最新尺寸，避免依赖 dimensions state
     let graphWidth = dimensions.width;
     let graphHeight = dimensions.height;
 
@@ -166,8 +169,9 @@ const svgRef = useRef<SVGSVGElement>(null);
       graphWidth = window.innerWidth - 40;
       graphHeight = window.innerHeight - 120;
     } else if (containerRef.current) {
-      graphWidth = containerRef.current.clientWidth;
-      graphHeight = containerRef.current.clientHeight;
+      const rect = containerRef.current.getBoundingClientRect();
+      graphWidth = rect.width;
+      graphHeight = Math.min(rect.height, 800); // 限制最大高度
     }
 
     const svg = d3.select(svgRef.current);
@@ -176,7 +180,15 @@ const svgRef = useRef<SVGSVGElement>(null);
     // 更新 SVG 尺寸
     svg.attr('width', graphWidth).attr('height', graphHeight);
 
-    const nodeMap = new Map(data.nodes.map(n => [n.id, n]));
+    // 为节点分配随机初始位置，避免所有节点重叠在(0,0)
+    const nodesWithPosition = data.nodes.map(node => ({
+      ...node,
+      x: graphWidth / 2 + (Math.random() - 0.5) * graphWidth * 0.6,
+      y: graphHeight / 2 + (Math.random() - 0.5) * graphHeight * 0.6,
+    }));
+
+    // 关键修复：基于nodesWithPosition创建映射，确保连线引用的是带位置的节点对象
+    const nodeMap = new Map(nodesWithPosition.map(n => [n.id, n]));
 
     const processedLinks = validLinks.map(link => ({
       ...link,
@@ -216,31 +228,58 @@ const svgRef = useRef<SVGSVGElement>(null);
     //   .attr('d', 'M0,-5L10,0L0,5')
     //   .attr('fill', '#94a3b8');
 
-    // 连线
+    // 第一遍：统计每对节点之间的连线总数
+    const linkCountMap = new Map<string, number>();
+    processedLinks.forEach(link => {
+      const sourceId = typeof link.source === 'string' ? link.source : (link.source as any)?.id;
+      const targetId = typeof link.target === 'string' ? link.target : (link.target as any)?.id;
+      const key = sourceId < targetId ? `${sourceId}-${targetId}` : `${targetId}-${sourceId}`;
+      linkCountMap.set(key, (linkCountMap.get(key) || 0) + 1);
+    });
+
+    // 第二遍：为每条连线分配索引
+    const linkIndexMap = new Map<string, number>();
+    const linksWithIndex = processedLinks.map((link, index) => {
+      const sourceId = typeof link.source === 'string' ? link.source : (link.source as any)?.id;
+      const targetId = typeof link.target === 'string' ? link.target : (link.target as any)?.id;
+      const key = sourceId < targetId ? `${sourceId}-${targetId}` : `${targetId}-${sourceId}`;
+      
+      const currentIndex = linkIndexMap.get(key) || 0;
+      linkIndexMap.set(key, currentIndex + 1);
+      
+      return {
+        ...link,
+        linkIndex: index,
+        duplicateIndex: currentIndex,
+        duplicateTotal: linkCountMap.get(key) || 1,
+      };
+    });
+
+    // 连线（使用贝塞尔曲线避免重叠）
     const link = g
       .append('g')
       .attr('class', 'links')
-      .selectAll('line')
-      .data(processedLinks)
+      .selectAll('path')
+      .data(linksWithIndex)
       .enter()
-      .append('line')
+      .append('path')
+      .attr('fill', 'none')
       .attr('stroke', '#94a3b8')
       .attr('stroke-width', 1.5)
-      .attr('stroke-opacity', 0.5)
-      .attr('marker-end', 'url(#arrow)');
+      .attr('stroke-opacity', 0.5);
 
     // 连线标签
     const linkLabel = g
       .append('g')
       .attr('class', 'link-labels')
       .selectAll('text')
-      .data(processedLinks.filter((l) => relations[l.type] || l.decs))
+      .data(linksWithIndex.filter((l) => relations[l.type] || l.decs))
       .enter()
       .append('text')
       .attr('font-size', 9)
       .attr('fill', '#64748b')
       .attr('text-anchor', 'middle')
-      .attr('dy', -3)
+      .attr('dy', -8)
       .text((l) => {
         const typeLabel = relations[l.type] || '';
         const decsLabel = l.decs || '';
@@ -257,7 +296,7 @@ const svgRef = useRef<SVGSVGElement>(null);
       .append('g')
       .attr('class', 'nodes')
       .selectAll('g')
-      .data(data.nodes)
+      .data(nodesWithPosition)
       .enter()
       .append('g')
       .attr('cursor', 'pointer')
@@ -339,33 +378,82 @@ const svgRef = useRef<SVGSVGElement>(null);
 
     // 力导向模拟
     const simulation = d3
-      .forceSimulation<KnowledgeNode>(data.nodes)
+      .forceSimulation<KnowledgeNode>(nodesWithPosition)
       .force(
         'link',
         d3.forceLink<KnowledgeNode, KnowledgeLink>(processedLinks)
           .id(d => d.id)
-          .distance(170)
+          .distance(200)
+          .strength(0.5)
       )
-      .force('charge', d3.forceManyBody().strength(-100))
+      .force('charge', d3.forceManyBody().strength(-400))
       .force('center', d3.forceCenter(graphWidth / 2, graphHeight / 2))
-      .force('collision', d3.forceCollide().radius(50));
+      .force('collision', d3.forceCollide().radius(60))
+      .alphaDecay(0.02)  // 降低衰减速度，让模拟更充分
+      .velocityDecay(0.4); // 增加速度衰减，让节点更快稳定
 
     simulationRef.current = simulation;
 
     simulation.on('tick', () => {
-      link
-        .attr('x1', (d) => (d.source as any).x || 0)
-        .attr('y1', (d) => (d.source as any).y || 0)
-        .attr('x2', (d) => (d.target as any).x || 0)
-        .attr('y2', (d) => (d.target as any).y || 0);
+      // 计算连线的曲线路径
+      link.attr('d', (d: any) => {
+        const source = d.source;
+        const target = d.target;
+        if (!source || !target) return '';
+        
+        const dx = target.x - source.x;
+        const dy = target.y - source.y;
+        const dr = Math.sqrt(dx * dx + dy * dy);
+        
+        // 如果有重复边，使用贝塞尔曲线
+        if (d.duplicateTotal > 1 && dr > 0) {
+          // 根据重复索引计算偏移量，均匀分布
+          const offset = (d.duplicateIndex - (d.duplicateTotal - 1) / 2) * 40;
+          const mx = (source.x + target.x) / 2;
+          const my = (source.y + target.y) / 2;
+          // 计算垂直于连线的方向
+          const nx = -dy / dr;
+          const ny = dx / dr;
+          const cx = mx + nx * offset;
+          const cy = my + ny * offset;
+          return `M${source.x},${source.y}Q${cx},${cy} ${target.x},${target.y}`;
+        }
+        
+        // 单条连线使用直线
+        return `M${source.x},${source.y}L${target.x},${target.y}`;
+      });
 
-      linkLabel
-        .attr('x', (d) => (((d.source as any).x || 0) + ((d.target as any).x || 0)) / 2)
-        .attr('y', (d) => (((d.source as any).y || 0) + ((d.target as any).y || 0)) / 2);
+      // 更新连线标签位置
+      linkLabel.attr('transform', (d: any) => {
+        const source = d.source;
+        const target = d.target;
+        if (!source || !target) return 'translate(0,0)';
+        
+        const dx = target.x - source.x;
+        const dy = target.y - source.y;
+        const dr = Math.sqrt(dx * dx + dy * dy);
+        
+        let x, y;
+        // 对于重复边，标签跟随曲线的控制点
+        if (d.duplicateTotal > 1 && dr > 0) {
+          const offset = (d.duplicateIndex - (d.duplicateTotal - 1) / 2) * 40;
+          const mx = (source.x + target.x) / 2;
+          const my = (source.y + target.y) / 2;
+          const nx = -dy / dr;
+          const ny = dx / dr;
+          x = mx + nx * offset;
+          y = my + ny * offset - 8; // 向上偏移避免与线重叠
+        } else {
+          x = (source.x + target.x) / 2;
+          y = (source.y + target.y) / 2 - 8;
+        }
+        
+        return `translate(${x},${y})`;
+      });
 
       node.attr('transform', (d) => `translate(${d.x || 0},${d.y || 0})`);
     });
-  }, [data, onNodeClick, validLinks, isFullscreen, dimensions]);
+  }, [data, onNodeClick, validLinks, isFullscreen]);
 
   // Schedule graph initialization after layout so DOM dimensions are ready.
   useLayoutEffect(() => {
@@ -491,14 +579,6 @@ const svgRef = useRef<SVGSVGElement>(null);
                       {selectedNode.label}
                     </h4>
                     <div className="flex gap-2 mt-1">
-                      {/* <Badge
-                        style={{
-                          backgroundColor: subjectColors[selectedNode.subject] || '#64748b',
-                          color: 'white',
-                        }}
-                      >
-                        {selectedNode.subject}
-                      </Badge> */}
                       <Badge
                         style={{
                           backgroundColor: nodeColors[selectedNode.type],
@@ -530,5 +610,3 @@ const svgRef = useRef<SVGSVGElement>(null);
     </div>
   );
 };
-
-export default KnowledgeGraph;
