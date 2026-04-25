@@ -100,7 +100,7 @@ jobs:
             COMPOSE_FILE="${{ vars.ONEPANEL_COMPOSE_FILE != '' && vars.ONEPANEL_COMPOSE_FILE || 'deploy/compose/docker-compose.prod.yml' }}"
             ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '.env' }}"
             DEPLOY_BRANCH="${{ steps.deploy_config.outputs.deploy_branch }}"
-            REPO_URL="${{ github.server_url }}/${{ github.repository }}.git"
+            REPO_SSH_URL="git@github.com:${{ github.repository }}.git"
             AUTH_GIT_USERNAME="${{ secrets.ONEPANEL_GIT_USERNAME }}"
             AUTH_GIT_TOKEN="${{ secrets.ONEPANEL_GIT_TOKEN }}"
 
@@ -108,7 +108,7 @@ jobs:
               if [ -n "$AUTH_GIT_USERNAME" ] && [ -n "$AUTH_GIT_TOKEN" ]; then
                 printf 'https://%s:%s@github.com/%s.git\n' "$AUTH_GIT_USERNAME" "$AUTH_GIT_TOKEN" "${{ github.repository }}"
               else
-                printf '%s\n' "$REPO_URL"
+                printf '%s\n' "$REPO_SSH_URL"
               fi
             }
 
@@ -116,7 +116,9 @@ jobs:
 
             if [ -d "$DEPLOY_PATH/.git" ]; then
               cd "$DEPLOY_PATH"
-              git remote set-url origin "$(auth_repo_url)"
+              if [ -n "$AUTH_GIT_USERNAME" ] && [ -n "$AUTH_GIT_TOKEN" ]; then
+                git remote set-url origin "$(auth_repo_url)"
+              fi
               git fetch --prune origin "$DEPLOY_BRANCH"
               if git show-ref --verify --quiet "refs/heads/$DEPLOY_BRANCH"; then
                 git checkout "$DEPLOY_BRANCH"
