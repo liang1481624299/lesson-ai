@@ -2,6 +2,10 @@ import os
 from dotenv import load_dotenv
 import chromadb
 import pandas as pd
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from lib.runtime_config import ensure_directory, get_chroma_resource_persist_dir
 
 load_dotenv()
 
@@ -10,7 +14,8 @@ file_path = "teaching_designs.xlsx"
 df = pd.read_excel(file_path)
 
 # 初始化 ChromaDB (持久化存储)
-persist_dir = "./chroma_excel_db"
+persist_dir = get_chroma_resource_persist_dir()
+ensure_directory(persist_dir)
 client = chromadb.PersistentClient(path=persist_dir)
 collection = client.get_or_create_collection(name="teaching_designs")
 
@@ -18,6 +23,7 @@ collection = client.get_or_create_collection(name="teaching_designs")
 docs = []
 metadatas = []
 ids = []
+embeddings = []
 
 print(f"正在处理 {len(df)} 行数据...")
 
@@ -52,13 +58,17 @@ for index, row in df.iterrows():
         "col_8": col_8
     })
     ids.append(f"row_{index}")
+    # 运行时对 teaching_designs 使用 collection.get() 全量读取，不依赖向量检索。
+    # 使用固定向量可避免首次导入时下载默认的 Chroma embedding 模型。
+    embeddings.append([0.0] * 768)
 
 # 批量存入 ChromaDB
 if docs:
-    collection.add(
+    collection.upsert(
         documents=docs,
         metadatas=metadatas,
-        ids=ids
+        ids=ids,
+        embeddings=embeddings,
     )
     print(f"✅ 成功将 {len(docs)} 行 Excel 数据存入 ChromaDB (集合: teaching_designs)！")
 else:
