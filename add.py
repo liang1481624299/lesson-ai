@@ -49,12 +49,10 @@ for index, row in df.iterrows():
 # 4. 批量存入 ChromaDB
 if docs:
     collection.add(
-    collection.add(
         documents=docs,
         metadatas=metadatas,
         ids=ids
     )
-    print(f"✅ 成功将 {len(docs)} 行 Excel 数据存入 ChromaDB！")
     print(f"✅ 成功将 {len(docs)} 行 Excel 数据存入 ChromaDB！")
 else:
     print("❌ Excel 文件为空")
