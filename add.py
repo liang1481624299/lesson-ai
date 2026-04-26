@@ -1,3 +1,4 @@
+# add.py
 import os
 os.environ['HF_ENDPOINT'] = 'https://hf-mirror.com'
 import chromadb
@@ -11,6 +12,11 @@ load_dotenv()
 file_path = "car_course.xlsx"
 df = pd.read_excel(file_path)
 
+# 显示数据情况
+print(f"Excel 文件总行数: {len(df)}")
+print("前几行数据:")
+print(df.head())
+
 # 2. 初始化 ChromaDB (持久化存储)
 persist_dir = get_chroma_resource_persist_dir()
 ensure_directory(persist_dir)
@@ -22,7 +28,7 @@ docs = []
 metadatas = []
 ids = []
 
-print(f"正在处理 {len(df)} 行数据...")
+print(f"\n正在处理 {len(df)} 行数据...")
 
 for index, row in df.iterrows():
     # 正确处理 Excel 格式：text 列作为内容，url 列作为元数据
@@ -43,10 +49,12 @@ for index, row in df.iterrows():
 # 4. 批量存入 ChromaDB
 if docs:
     collection.add(
+    collection.add(
         documents=docs,
         metadatas=metadatas,
         ids=ids
     )
+    print(f"✅ 成功将 {len(docs)} 行 Excel 数据存入 ChromaDB！")
     print(f"✅ 成功将 {len(docs)} 行 Excel 数据存入 ChromaDB！")
 else:
     print("❌ Excel 文件为空")
