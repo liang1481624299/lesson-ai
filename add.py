@@ -6,7 +6,7 @@ import pandas as pd
 from dotenv import load_dotenv
 
 import sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+sys.path.insert(0, os.path.dirname(__file__))
 from lib.runtime_config import ensure_directory, get_chroma_resource_persist_dir
 
 load_dotenv()
@@ -29,19 +29,26 @@ ids = []
 print(f"正在处理 {len(df)} 行数据...")
 
 for index, row in df.iterrows():
-    text_content = ", ".join([f"{col}: {row[col]}" for col in df.columns])
+    title = str(row.iloc[0]).strip() if pd.notna(row.iloc[0]) else ""
+    url = str(row.iloc[1]).strip() if len(row) > 1 and pd.notna(row.iloc[1]) else ""
+    text_content = ", ".join(part for part in [title, url] if part)
 
     docs.append(text_content)
-    metadatas.append({"source_file": file_path, "row_index": index})
+    metadatas.append({
+        "source_file": file_path,
+        "row_index": index,
+        "title": title,
+        "url": url,
+    })
     ids.append(f"row_{index}")
 
 # 4. 批量存入 ChromaDB
 if docs:
-    collection.add(
+    collection.upsert(
         documents=docs,
         metadatas=metadatas,
         ids=ids
     )
-    print(f"✅ 成功将 {len(docs)} 行 Excel 数据存入 ChromaDB！")
+    print(f"✅ 成功将 {len(docs)} 行 Excel 数据存入 ChromaDB (集合: car_course)！")
 else:
     print("❌ Excel 文件为空")
