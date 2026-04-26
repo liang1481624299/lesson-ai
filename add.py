@@ -1,4 +1,3 @@
-# add.py
 import os
 os.environ['HF_ENDPOINT'] = 'https://hf-mirror.com'
 import chromadb
@@ -12,11 +11,6 @@ load_dotenv()
 file_path = "car_course.xlsx"
 df = pd.read_excel(file_path)
 
-# 显示数据情况
-print(f"Excel 文件总行数: {len(df)}")
-print("前几行数据:")
-print(df.head())
-
 # 2. 初始化 ChromaDB (持久化存储)
 persist_dir = get_chroma_resource_persist_dir()
 ensure_directory(persist_dir)
@@ -28,25 +22,21 @@ docs = []
 metadatas = []
 ids = []
 
-print(f"\n正在处理 {len(df)} 行数据...")
+print(f"正在处理 {len(df)} 行数据...")
 
 for index, row in df.iterrows():
-    # 只使用第一列作为标题，第二列作为 URL
-    title = str(row.iloc[0]) if pd.notna(row.iloc[0]) else ""
-    url = str(row.iloc[1]) if pd.notna(row.iloc[1]) else ""
-    
-    # 构建文档内容
-    text_content = f"{title}, {url}"
+    # 正确处理 Excel 格式：text 列作为内容，url 列作为元数据
+    text = str(row.get("text", "")) if pd.notna(row.get("text", "")) else ""
+    url = str(row.get("url", "")) if pd.notna(row.get("url", "")) else ""
     
     # 构建元数据
     metadata = {
         "source_file": file_path,
         "row_index": index,
-        "title": title,
         "url": url
     }
 
-    docs.append(text_content)
+    docs.append(text)
     metadatas.append(metadata)
     ids.append(f"row_{index}")
 
