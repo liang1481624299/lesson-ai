@@ -1224,8 +1224,8 @@ async def query_national_resources(request: NationalResourceQueryRequest):
         car_collection = chroma_resource_conn.get_or_create_collection("car_course")
         teach_collection = chroma_resource_conn.get_or_create_collection("teaching_designs")
 
-        car_docs, car_metas, car_dists = safe_query(car_collection, request.topic, 100)
-        # 教学设计集合获取所有文档，不向量搜索！
+        # 两个集合都获取所有文档，不向量搜索！
+        car_docs, car_metas, car_dists = safe_query(car_collection, request.topic, 100, get_all=True)
         teach_docs, teach_metas, teach_dists = safe_query(teach_collection, request.topic, 100, get_all=True)
 
         print(f"car_docs 数量: {len(car_docs)}, 内容: {car_docs}")
