@@ -1,11 +1,10 @@
 """
 知识图谱查询模块 - 通过 SiliconFlow embedding + Chroma 向量检索 + Neo4j 查询
-流程：自然语言/语义数组 -> SiliconFlow embedding -> Chroma 检索 -> 解析 Cypher -> Neo4j 执行 -> 返回 JSON 节点/关系
+流程：自然语言/语义数组 -> SiliconFlow embedding -> Chroma 检索 -> 按 Neo4j id 查询 -> 返回 JSON 节点/关系
 """
 
 from os import getenv
 from os.path import dirname, abspath, join
-from re import search
 from requests import post
 from dotenv import load_dotenv
 from chromadb import PersistentClient
@@ -19,7 +18,7 @@ load_dotenv(join(_backend_dir, ".env"), override=False)
 # 优先 SiliconFlow，失败时回退到智谱 AI
 SILICONFLOW_API_KEY = getenv("SILICONFLOW_API_KEY", "")
 SILICONFLOW_EMBED_URL = "https://api.siliconflow.cn/v1/embeddings"
-SILICONFLOW_MODEL = "netease-youdao/bce-embedding-base_v1"
+SILICONFLOW_MODEL = getenv("SILICONFLOW_MODEL", "Qwen/Qwen3-Embedding-4B")
 
 ZHIPUAI_API_KEY = getenv("ZHIPUAI_API_KEY", "")
 ZHIPUAI_EMBED_URL = "https://open.bigmodel.cn/api/paas/v4/embeddings"
@@ -86,54 +85,66 @@ def get_embedding(text: str) -> list[float]:
     return resp.json()["data"][0]["embedding"]
 
 
-# ─────────────────────────── Cypher -> Neo4j ──────────────────────
+def _node_label(props: dict) -> str:
+    return props.get("label") or props.get("name") or props.get("title") or props.get("id") or ""
 
 
-def _build_query_cypher(rel_meta: dict) -> str | None:
-    """将 CREATE 语句转换为查询语句，同时查询源节点和目标节点的完整数据。返回 None 表示无法转换。"""
-    cypher_create = rel_meta.get("cypher", "")
-    if not cypher_create:
-        return None
-
-    parts = cypher_create.split("CREATE")
-    if len(parts) < 2:
-        return None
-
-    match_part = parts[0].strip()
-    create_part = parts[1].strip().rstrip(";")
-
-    rel_match = search(r"\((\w+)\)-\[:?(\w+)?\]?->\((\w+)\)", create_part)
-    if not rel_match:
-        return None
-
-    src_var = rel_match.group(1)
-    rel_name = rel_match.group(2)
-    tgt_var = rel_match.group(3)
-
-    return (
-        f"{match_part} "
-        f"MATCH ({src_var})-[r:{rel_name}]->({tgt_var}) "
-        f"RETURN elementId({src_var}) AS source_id, "
-        f"elementId({tgt_var}) AS target_id, "
-        f"{src_var}.name AS source_name, "
-        f"{tgt_var}.name AS target_name, "
-        f"r.description AS relation_description, "
-        f"labels({src_var}) AS source_labels, "
-        f"labels({tgt_var}) AS target_labels, "
-        f"properties({src_var}) AS source_properties, "
-        f"properties({tgt_var}) AS target_properties"
-    )
+def _node_type(labels: list[str], props: dict) -> str:
+    return props.get("type") or (labels[0] if labels else "")
 
 
-def _execute_cypher(cypher: str) -> list[dict]:
-    """执行 Cypher 查询，返回结果列表。"""
+def _format_node(row: dict) -> dict:
+    props = row.get("properties") or {}
+    labels = row.get("labels") or []
+    node_id = props.get("id") or row.get("element_id")
+    return {
+        "id": node_id,
+        "neo4jElementId": row.get("element_id"),
+        "label": _node_label(props),
+        "type": _node_type(labels, props),
+        "desc": props.get("description") or props.get("desc") or "",
+        "properties": props,
+    }
+
+
+def _execute_read(query: str, **params) -> list[dict]:
     driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
     try:
         with driver.session() as session:
-            result = session.run(cypher)
+            result = session.run(query, **params)
             return [dict(r) for r in result]
     finally:
         driver.close()
+
+
+def _fetch_nodes_by_source_ids(source_ids: list[str]) -> list[dict]:
+    if not source_ids:
+        return []
+    rows = _execute_read(
+        """
+        MATCH (n)
+        WHERE n.id IN $source_ids
+        RETURN elementId(n) AS element_id, labels(n) AS labels, properties(n) AS properties
+        """,
+        source_ids=source_ids,
+    )
+    return [_format_node(row) for row in rows]
+
+
+def _relationship_link(meta: dict, distance: float | None = None) -> dict:
+    description = meta.get("description") or ""
+    link = {
+        "id": meta.get("neo4j_element_id") or meta.get("id") or "",
+        "type": meta.get("relation_label") or meta.get("relation_type") or "",
+        "desc": description,
+        "source": meta.get("source_id") or "",
+        "target": meta.get("target_id") or "",
+        "sourceLabel": meta.get("source_label") or "",
+        "targetLabel": meta.get("target_label") or "",
+    }
+    if distance is not None:
+        link["distance"] = distance
+    return link
 
 
 # ─────────────────────────── 核心查询接口 ─────────────────────────
@@ -151,7 +162,7 @@ def query_knowledge_graph(queries: list[str], n_results: int = 5) -> list[dict]:
         list[dict]: 每条查询对应的 Neo4j 查询结果列表
     """
     client = PersistentClient(path=CHROMA_PERSIST_DIR)
-    col = client.get_collection(COLLECTION_CYPHER)
+    col = client.get_collection(COLLECTION_KG)
 
     results = []
 
@@ -166,65 +177,32 @@ def query_knowledge_graph(queries: list[str], n_results: int = 5) -> list[dict]:
             include=["documents", "metadatas", "distances"],
         )
 
-        # 3. 构建节点和关系数据
-        nodes_map = {}  # 用 name 去重节点
+        nodes_map = {}
         relationships = []
+        source_ids_to_fetch = set()
 
         if chroma_results["documents"] and chroma_results["documents"][0]:
             for i in range(len(chroma_results["documents"][0])):
                 meta = chroma_results["metadatas"][0][i]
+                distance = None
+                if chroma_results.get("distances") and chroma_results["distances"][0]:
+                    distance = chroma_results["distances"][0][i]
 
-                # 4. 转换并执行 Neo4j 查询
-                query_cypher = _build_query_cypher(meta)
-                if query_cypher:
-                    try:
-                        neo4j_data = _execute_cypher(query_cypher)
-                        if neo4j_data:
-                            row = neo4j_data[0]
-                            source_id = row.get("source_id")
-                            target_id = row.get("target_id")
-                            source_labels = row.get("source_labels", [])
-                            target_labels = row.get("target_labels", [])
-                            source_props = row.get("source_properties")
-                            target_props = row.get("target_properties")
-                            relation_desc = row.get("relation_description")
-                            relation_type = meta.get("relation_type", "")
+                if meta.get("kind") == "node":
+                    source_id = meta.get("source_id")
+                    if source_id:
+                        source_ids_to_fetch.add(source_id)
+                elif meta.get("kind") == "relationship":
+                    source_id = meta.get("source_id")
+                    target_id = meta.get("target_id")
+                    if source_id:
+                        source_ids_to_fetch.add(source_id)
+                    if target_id:
+                        source_ids_to_fetch.add(target_id)
+                    relationships.append(_relationship_link(meta, distance))
 
-                            # 去重添加源节点
-                            if (
-                                source_props
-                                and source_props.get("name") not in nodes_map
-                            ):
-                                nodes_map[source_props["name"]] = {
-                                    "id": source_id,
-                                    "label": source_props.get("name"),
-                                    "type": source_labels[0] if source_labels else "",
-                                    "desc": source_props.get("description", ""),
-                                }
-
-                            # 去重添加目标节点
-                            if (
-                                target_props
-                                and target_props.get("name") not in nodes_map
-                            ):
-                                nodes_map[target_props["name"]] = {
-                                    "id": target_id,
-                                    "label": target_props.get("name"),
-                                    "type": target_labels[0] if target_labels else "",
-                                    "desc": target_props.get("description", ""),
-                                }
-
-                            # 添加关系
-                            relationships.append(
-                                {
-                                    "type": relation_type,
-                                    "decs": relation_desc,
-                                    "source": source_id if source_id else "",
-                                    "target": target_id if target_id else "",
-                                }
-                            )
-                    except Exception:
-                        pass
+        for node in _fetch_nodes_by_source_ids(list(source_ids_to_fetch)):
+            nodes_map[node["id"]] = node
 
         query_result = {
             "query": query_text,
