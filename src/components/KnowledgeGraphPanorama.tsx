@@ -17,10 +17,11 @@ interface GraphNode {
 }
 
 interface GraphLink {
+  id: string;
   source: string | GraphNode;
   target: string | GraphNode;
   type?: string;
-  decs?: string;
+  label?: string;
 }
 
 const nodeColors: Record<string, string> = {
@@ -107,40 +108,83 @@ export const KnowledgeGraphPanorama: React.FC = () => {
     
     const term = searchTerm.toLowerCase();
     const matchingNodes = new Set<string>();
-    const matchingNodeData: GraphNode[] = [];
     
     // 找到匹配的节点
     data.nodes.forEach(n => {
       if (n.label.toLowerCase().includes(term) || n.type.toLowerCase().includes(term)) {
         matchingNodes.add(n.id);
-        matchingNodeData.push(n);
       }
     });
     
-    // 找到与匹配节点相关的链接
-    const matchingLinks: GraphLink[] = [];
+    if (matchingNodes.size === 0) {
+      return { nodes: [], links: [] };
+    }
+    
+    // 构建邻接表
+    const adjacencyList = new Map<string, Set<string>>();
+    const linkMap = new Map<string, GraphLink>();
+    
     data.links.forEach(l => {
       const sourceId = typeof l.source === 'string' ? l.source : (l.source as any)?.id;
       const targetId = typeof l.target === 'string' ? l.target : (l.target as any)?.id;
       
-      if (matchingNodes.has(sourceId) || matchingNodes.has(targetId)) {
-        matchingLinks.push(l);
-        if (matchingNodes.has(sourceId) && !matchingNodes.has(targetId)) {
-          const targetNode = data.nodes.find(n => n.id === targetId);
-          if (targetNode && !matchingNodeData.find(n => n.id === targetId)) {
-            matchingNodeData.push(targetNode);
+      if (!adjacencyList.has(sourceId)) {
+        adjacencyList.set(sourceId, new Set());
+      }
+      if (!adjacencyList.has(targetId)) {
+        adjacencyList.set(targetId, new Set());
+      }
+      
+      adjacencyList.get(sourceId)!.add(targetId);
+      adjacencyList.get(targetId)!.add(sourceId);
+      
+      const linkKey = `${sourceId}-${targetId}`;
+      linkMap.set(linkKey, l);
+      linkMap.set(`${targetId}-${sourceId}`, l);
+    });
+    
+    // BFS 找到所有连通节点
+    const visited = new Set<string>();
+    const queue: string[] = Array.from(matchingNodes);
+    const connectedNodes = new Set<string>(matchingNodes);
+    
+    queue.forEach(nodeId => visited.add(nodeId));
+    
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      const neighbors = adjacencyList.get(current);
+      
+      if (neighbors) {
+        neighbors.forEach(neighbor => {
+          if (!visited.has(neighbor)) {
+            visited.add(neighbor);
+            connectedNodes.add(neighbor);
+            queue.push(neighbor);
           }
-        }
-        if (matchingNodes.has(targetId) && !matchingNodes.has(sourceId)) {
-          const sourceNode = data.nodes.find(n => n.id === sourceId);
-          if (sourceNode && !matchingNodeData.find(n => n.id === sourceId)) {
-            matchingNodeData.push(sourceNode);
-          }
-        }
+        });
+      }
+    }
+    
+    // 收集连通的节点数据
+    const connectedNodeData: GraphNode[] = [];
+    data.nodes.forEach(n => {
+      if (connectedNodes.has(n.id)) {
+        connectedNodeData.push(n);
       }
     });
     
-    return { nodes: matchingNodeData, links: matchingLinks };
+    // 收集连通节点之间的链接
+    const connectedLinks: GraphLink[] = [];
+    data.links.forEach(l => {
+      const sourceId = typeof l.source === 'string' ? l.source : (l.source as any)?.id;
+      const targetId = typeof l.target === 'string' ? l.target : (l.target as any)?.id;
+      
+      if (connectedNodes.has(sourceId) && connectedNodes.has(targetId)) {
+        connectedLinks.push(l);
+      }
+    });
+    
+    return { nodes: connectedNodeData, links: connectedLinks };
   }, [data, searchTerm]);
   
   const nodeMap = useMemo(() => new Map(displayData?.nodes.map(n => [n.id, n]) || []), [displayData]);
@@ -154,7 +198,7 @@ export const KnowledgeGraphPanorama: React.FC = () => {
   }, [displayData, nodeMap]);
 
   useEffect(() => {
-    fetch('/d3-merged.json')
+    fetch('/d3-merged-all-6-car-topic-cleaned.json')
       .then(res => res.json())
       .then(json => {
         const nodes: GraphNode[] = (json.nodes || []).map((n: any) => ({

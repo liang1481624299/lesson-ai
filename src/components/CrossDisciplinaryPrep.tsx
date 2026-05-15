@@ -487,7 +487,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
       { id: 'navigator', name: '智识导航员', icon: Compass },
       { id: 'designer', name: '课程设计师', icon: Palette },
       { id: 'collaborator', name: '协作导师', icon: Users },
-      { id: 'evaluator', name: '评估分析员', icon: ClipboardCheck },
+      { id: 'evaluator', name: '评价分析员', icon: ClipboardCheck },
       { id: 'end', name: '结束', icon: CheckCircle2 },
     ];
 
@@ -1045,7 +1045,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
     );
   };
 
-  // 渲染评估分析员
+  // 渲染评价分析员
   const renderEvaluator = () => {
     const output = agentOutputs.evaluator;
     if (!output) {
@@ -1053,7 +1053,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
         <Card className="py-12 text-center">
           <CardContent>
             <Loader2 className="w-8 h-8 animate-spin mx-auto mb-4 text-amber-500" />
-            <p>评估分析员正在设计评价方案...</p>
+            <p>评价分析员正在设计评价方案...</p>
           </CardContent>
         </Card>
       );
@@ -1068,7 +1068,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
                 <ClipboardCheck className="w-5 h-5 text-amber-600" />
               </div>
               <div>
-                <CardTitle>评估分析员</CardTitle>
+                <CardTitle>评价分析员</CardTitle>
                 <p className="text-sm text-slate-500">表现性评价设计师</p>
               </div>
             </div>

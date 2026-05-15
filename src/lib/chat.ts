@@ -262,7 +262,7 @@ const agentPrompts = {
 
   evaluator: (topic: string, designerOutput: any) =>
 
-`你是评估分析员，负责表现性评价设计。请基于以下教学设计方案生成评价方案：
+`你是评价分析员，负责表现性评价设计。请基于以下教学设计方案生成评价方案：
 
 主题：${topic}
 学习目标：${JSON.stringify(designerOutput?.objectives || [])}

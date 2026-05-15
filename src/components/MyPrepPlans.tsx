@@ -12,7 +12,7 @@ const STEP_NAMES: Record<string, string> = {
   'navigator': '知识导航员',
   'designer': '课程设计师',
   'collaborator': '协作导师',
-  'evaluator': '评估分析员',
+  'evaluator': '评价分析员',
   'end': '完成'
 };
 
