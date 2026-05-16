@@ -1,6 +1,6 @@
 """
 知识图谱查询模块 - 通过 SiliconFlow embedding + Chroma 向量检索 + Neo4j 查询
-流程：自然语言/语义数组 -> SiliconFlow embedding -> Chroma 检索 -> 按 Neo4j id 查询 -> 返回 JSON 节点/关系
+流程：自然语言/语义数组 -> SiliconFlow embedding -> Chroma 节点检索 -> Neo4j 子图查询 -> 返回 JSON 节点/关系
 """
 
 from os import getenv
@@ -48,6 +48,28 @@ NEO4J_PASSWORD = getenv("NEO4J_PASSWORD")
 # ── Chroma 集合名 ─────────────────────────────────────────────────
 COLLECTION_KG = "knowledge_graph"
 COLLECTION_CYPHER = "cypher_queries"
+MAX_GRAPH_NODES = int(getenv("KG_MAX_GRAPH_NODES", "80"))
+MIN_COMPONENT_NODES = int(getenv("KG_MIN_COMPONENT_NODES", "2"))
+
+TYPE_RANK_WEIGHTS = {
+    "主题": 120,
+    "课程总目标": 105,
+    "学科": 100,
+    "学段": 96,
+    "主题活动": 92,
+    "学习领域": 88,
+    "课程模块": 84,
+    "内容模块": 80,
+    "学科大概念": 76,
+    "学习主题": 72,
+    "年级课程": 68,
+    "核心素养": 64,
+    "素养目标": 60,
+    "核心知识点": 56,
+    "课程内容": 52,
+    "知识点": 48,
+    "学情特点": 44,
+}
 
 
 # ─────────────────────────── Embedding ────────────────────────────
@@ -131,20 +153,208 @@ def _fetch_nodes_by_source_ids(source_ids: list[str]) -> list[dict]:
     return [_format_node(row) for row in rows]
 
 
-def _relationship_link(meta: dict, distance: float | None = None) -> dict:
-    description = meta.get("description") or ""
-    link = {
-        "id": meta.get("neo4j_element_id") or meta.get("id") or "",
-        "type": meta.get("relation_label") or meta.get("relation_type") or "",
-        "desc": description,
-        "source": meta.get("source_id") or "",
-        "target": meta.get("target_id") or "",
-        "sourceLabel": meta.get("source_label") or "",
-        "targetLabel": meta.get("target_label") or "",
+def _fetch_subgraph_by_source_ids(source_ids: list[str]) -> dict[str, list[dict]]:
+    if not source_ids:
+        return {"nodes": [], "links": []}
+
+    rows = _execute_read(
+        """
+        MATCH (seed)
+        WHERE seed.id IN $source_ids
+        OPTIONAL MATCH (seed)-[r]-(neighbor)
+        WHERE neighbor.id IS NOT NULL
+        RETURN
+          elementId(seed) AS seed_element_id,
+          labels(seed) AS seed_labels,
+          properties(seed) AS seed_properties,
+          elementId(neighbor) AS neighbor_element_id,
+          labels(neighbor) AS neighbor_labels,
+          properties(neighbor) AS neighbor_properties,
+          elementId(r) AS relationship_element_id,
+          type(r) AS relationship_type,
+          properties(r) AS relationship_properties,
+          startNode(r).id AS relationship_source_id,
+          endNode(r).id AS relationship_target_id
+        """,
+        source_ids=source_ids,
+    )
+
+    nodes_map: dict[str, dict] = {}
+    links_map: dict[tuple[str, str, str], dict] = {}
+
+    for row in rows:
+        seed_node = _format_node(
+            {
+                "element_id": row.get("seed_element_id"),
+                "labels": row.get("seed_labels"),
+                "properties": row.get("seed_properties"),
+            }
+        )
+        nodes_map[seed_node["id"]] = seed_node
+
+        neighbor_props = row.get("neighbor_properties")
+        rel_props = row.get("relationship_properties") or {}
+        source_id = row.get("relationship_source_id")
+        target_id = row.get("relationship_target_id")
+        rel_type = rel_props.get("label") or row.get("relationship_type")
+
+        if not (neighbor_props and source_id and target_id and rel_type):
+            continue
+
+        neighbor_node = _format_node(
+            {
+                "element_id": row.get("neighbor_element_id"),
+                "labels": row.get("neighbor_labels"),
+                "properties": neighbor_props,
+            }
+        )
+        nodes_map[neighbor_node["id"]] = neighbor_node
+
+        link_key = (source_id, target_id, rel_type)
+        if link_key not in links_map:
+            links_map[link_key] = {
+                "id": row.get("relationship_element_id"),
+                "source": source_id,
+                "target": target_id,
+                "type": rel_type,
+                "desc": rel_props.get("description") or rel_props.get("desc") or "",
+                "properties": rel_props,
+            }
+
+    return {"nodes": list(nodes_map.values()), "links": list(links_map.values())}
+
+
+def _graph_density(node_count: int, link_count: int) -> float:
+    if node_count <= 1:
+        return 0.0
+    return link_count / ((node_count * (node_count - 1)) / 2)
+
+
+def _node_rank(node: dict, degree: int, seed_ids: set[str]) -> float:
+    type_weight = TYPE_RANK_WEIGHTS.get(node.get("type", ""), 40)
+    seed_weight = 60 if node.get("id") in seed_ids else 0
+    desc = node.get("desc") or ""
+    description_weight = min(len(desc) / 30, 8) if desc else 0
+    return type_weight + seed_weight + degree * 14 + description_weight
+
+
+def _optimize_subgraph(
+    subgraph: dict[str, list[dict]],
+    seed_ids: set[str],
+    max_nodes: int = MAX_GRAPH_NODES,
+) -> dict:
+    raw_nodes = subgraph["nodes"]
+    raw_links = subgraph["links"]
+    raw_node_map = {node["id"]: node for node in raw_nodes if node.get("id")}
+    valid_links = [
+        link
+        for link in raw_links
+        if link.get("source") in raw_node_map and link.get("target") in raw_node_map
+    ]
+
+    if not valid_links:
+        return {
+            "nodes": [],
+            "links": [],
+            "graphStats": {
+                "rawNodeCount": len(raw_nodes),
+                "rawLinkCount": len(raw_links),
+                "renderedNodeCount": 0,
+                "renderedLinkCount": 0,
+                "componentCount": len(raw_nodes),
+                "density": 0.0,
+                "maxGraphNodes": max_nodes,
+                "strategy": "connected-components-node-rank-density-no-isolates",
+                "droppedIsolatedNodeCount": len(raw_nodes),
+            },
+        }
+
+    adjacency: dict[str, set[str]] = {node_id: set() for node_id in raw_node_map}
+    degree_map: dict[str, int] = {node_id: 0 for node_id in raw_node_map}
+    for link in valid_links:
+        source = link["source"]
+        target = link["target"]
+        adjacency[source].add(target)
+        adjacency[target].add(source)
+        degree_map[source] += 1
+        degree_map[target] += 1
+
+    visited: set[str] = set()
+    components: list[list[str]] = []
+    for node_id in raw_node_map:
+        if node_id in visited:
+            continue
+        queue = [node_id]
+        component: list[str] = []
+        visited.add(node_id)
+        while queue:
+            current = queue.pop(0)
+            component.append(current)
+            for next_id in adjacency.get(current, set()):
+                if next_id not in visited:
+                    visited.add(next_id)
+                    queue.append(next_id)
+        components.append(component)
+
+    ranked_components = []
+    for component in components:
+        if len(component) < MIN_COMPONENT_NODES and len(components) > 1:
+            continue
+        score = sum(
+            _node_rank(raw_node_map[node_id], degree_map.get(node_id, 0), seed_ids)
+            for node_id in component
+        )
+        ranked_components.append({"ids": component, "score": score})
+
+    ranked_components.sort(key=lambda item: (len(item["ids"]), item["score"]), reverse=True)
+
+    selected_ids: set[str] = set()
+    for component in ranked_components:
+        if len(selected_ids) >= max_nodes:
+            break
+        ranked_ids = sorted(
+            component["ids"],
+            key=lambda node_id: _node_rank(
+                raw_node_map[node_id], degree_map.get(node_id, 0), seed_ids
+            ),
+            reverse=True,
+        )
+        for node_id in ranked_ids:
+            if len(selected_ids) < max_nodes:
+                selected_ids.add(node_id)
+
+    connected_node_ids = {node_id for node_id, degree in degree_map.items() if degree > 0}
+    selected_ids &= connected_node_ids
+
+    links = [
+        link
+        for link in valid_links
+        if link.get("source") in selected_ids and link.get("target") in selected_ids
+    ]
+    linked_node_ids = {
+        node_id
+        for link in links
+        for node_id in (link.get("source"), link.get("target"))
+        if node_id
     }
-    if distance is not None:
-        link["distance"] = distance
-    return link
+    nodes = [node for node in raw_nodes if node.get("id") in linked_node_ids]
+    density = _graph_density(len(nodes), len(links))
+
+    return {
+        "nodes": nodes,
+        "links": links,
+        "graphStats": {
+            "rawNodeCount": len(raw_nodes),
+            "rawLinkCount": len(raw_links),
+            "renderedNodeCount": len(nodes),
+            "renderedLinkCount": len(links),
+            "componentCount": len(components),
+            "density": density,
+            "maxGraphNodes": max_nodes,
+            "strategy": "connected-components-node-rank-density-no-isolates",
+            "droppedIsolatedNodeCount": len(raw_nodes) - len(nodes),
+        },
+    }
 
 
 # ─────────────────────────── 核心查询接口 ─────────────────────────
@@ -177,37 +387,24 @@ def query_knowledge_graph(queries: list[str], n_results: int = 5) -> list[dict]:
             include=["documents", "metadatas", "distances"],
         )
 
-        nodes_map = {}
-        relationships = []
         source_ids_to_fetch = set()
 
         if chroma_results["documents"] and chroma_results["documents"][0]:
             for i in range(len(chroma_results["documents"][0])):
                 meta = chroma_results["metadatas"][0][i]
-                distance = None
-                if chroma_results.get("distances") and chroma_results["distances"][0]:
-                    distance = chroma_results["distances"][0][i]
-
                 if meta.get("kind") == "node":
                     source_id = meta.get("source_id")
                     if source_id:
                         source_ids_to_fetch.add(source_id)
-                elif meta.get("kind") == "relationship":
-                    source_id = meta.get("source_id")
-                    target_id = meta.get("target_id")
-                    if source_id:
-                        source_ids_to_fetch.add(source_id)
-                    if target_id:
-                        source_ids_to_fetch.add(target_id)
-                    relationships.append(_relationship_link(meta, distance))
 
-        for node in _fetch_nodes_by_source_ids(list(source_ids_to_fetch)):
-            nodes_map[node["id"]] = node
+        subgraph = _fetch_subgraph_by_source_ids(list(source_ids_to_fetch))
+        optimized = _optimize_subgraph(subgraph, source_ids_to_fetch)
 
         query_result = {
             "query": query_text,
-            "nodes": list(nodes_map.values()),
-            "links": relationships,
+            "nodes": optimized["nodes"],
+            "links": optimized["links"],
+            "graphStats": optimized["graphStats"],
         }
 
         results.append(query_result)

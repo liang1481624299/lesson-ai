@@ -1944,7 +1944,7 @@ class KGQueryRequest(BaseModel):
     """知识图谱查询请求模型"""
 
     queries: list[str]
-    n_results: int = 8
+    n_results: int = 5
 
 
 @app.post("/api/kg/query")
@@ -1952,14 +1952,14 @@ async def kg_query_api(request: KGQueryRequest):
     """
     知识图谱语义查询接口
 
-    流程：自然语言 -> SiliconFlow embedding -> Chroma 检索 -> Neo4j 查询 -> 返回 JSON 节点/关系
+    流程：自然语言 -> SiliconFlow embedding -> Chroma knowledge_graph 检索 -> 按 Neo4j id 回查节点 -> 返回 JSON 节点/关系
 
     Args:
         request.queries: 自然语言查询语句列表
-        request.n_results: 每个查询返回的匹配结果数（默认3）
+        request.n_results: 每个查询返回的 Chroma 语义召回数量
 
     Returns:
-        合并去重后的节点和关系数据
+        合并去重后的节点和关系数据。节点包含 id/label/type/desc/properties，关系包含 source/target/type/desc。
     """
     try:
         results = kg_query(request.queries, n_results=request.n_results)
@@ -1968,6 +1968,9 @@ async def kg_query_api(request: KGQueryRequest):
         nodes_map = {}
         links_set = []
         links_seen = set()
+        raw_node_count = 0
+        raw_link_count = 0
+        component_count = 0
 
         for item in results:
             # 去重合并 nodes
@@ -1976,6 +1979,11 @@ async def kg_query_api(request: KGQueryRequest):
                 if node_id and node_id not in nodes_map:
                     nodes_map[node_id] = node
 
+            graph_stats = item.get("graphStats") or {}
+            raw_node_count += graph_stats.get("rawNodeCount", len(item.get("nodes", [])))
+            raw_link_count += graph_stats.get("rawLinkCount", len(item.get("links", [])))
+            component_count += graph_stats.get("componentCount", 0)
+
             # 去重合并 links
             for link in item.get("links", []):
                 link_key = (link.get("source"), link.get("target"), link.get("type"))
@@ -1983,10 +1991,36 @@ async def kg_query_api(request: KGQueryRequest):
                     links_seen.add(link_key)
                     links_set.append(link)
 
+        rendered_links = links_set
+        linked_node_ids = {
+            node_id
+            for link in rendered_links
+            for node_id in (link.get("source"), link.get("target"))
+            if node_id
+        }
+        rendered_nodes = [
+            node for node_id, node in nodes_map.items() if node_id in linked_node_ids
+        ]
+        dropped_isolated_node_count = len(nodes_map) - len(rendered_nodes)
+
         return {
             "success": True,
-            "nodes": list(nodes_map.values()),
-            "links": links_set,
+            "nodes": rendered_nodes,
+            "links": rendered_links,
+            "graphStats": {
+                "rawNodeCount": raw_node_count,
+                "rawLinkCount": raw_link_count,
+                "renderedNodeCount": len(rendered_nodes),
+                "renderedLinkCount": len(rendered_links),
+                "componentCount": component_count,
+                "density": (
+                    len(rendered_links) / ((len(rendered_nodes) * (len(rendered_nodes) - 1)) / 2)
+                    if len(rendered_nodes) > 1
+                    else 0
+                ),
+                "strategy": "merged-connected-components-node-rank-density-no-isolates",
+                "droppedIsolatedNodeCount": dropped_isolated_node_count,
+            },
         }
     except ValueError as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -1995,17 +2029,27 @@ async def kg_query_api(request: KGQueryRequest):
 
 
 @app.post("/api/kg/query/single")
-async def kg_query_single_api(query: str, n_results: int = 8):
+async def kg_query_single_api(query: str, n_results: int = 5):
     """
     知识图谱单条语义查询接口（快捷方法）
 
+    流程与 /api/kg/query 一致：自然语言 -> Chroma knowledge_graph 召回 -> 按 Neo4j id 回查。
+
     Args:
         query: 自然语言查询语句
-        n_results: 返回匹配数（默认3）
+        n_results: Chroma 语义召回数量
     """
     try:
         results = kg_query([query], n_results=n_results)
-        return {"success": True, "result": results[0] if results else {}}
+        result = results[0] if results else {"query": query, "nodes": [], "links": []}
+        return {
+            "success": True,
+            "query": result.get("query", query),
+            "nodes": result.get("nodes", []),
+            "links": result.get("links", []),
+            "graphStats": result.get("graphStats", {}),
+            "result": result,
+        }
     except ValueError as e:
         raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
