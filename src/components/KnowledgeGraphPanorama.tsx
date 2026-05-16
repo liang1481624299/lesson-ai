@@ -22,6 +22,8 @@ interface GraphLink {
   target: string | GraphNode;
   type?: string;
   label?: string;
+  desc?: string;
+  decs?: string;
 }
 
 const nodeColors: Record<string, string> = {
@@ -208,9 +210,12 @@ export const KnowledgeGraphPanorama: React.FC = () => {
           type: n.type || 'default',
         }));
         const links: GraphLink[] = (json.links || []).map((l: any) => ({
+          id: l.id || `${l.source}-${l.target}-${l.label || l.type || ''}`,
           source: l.source,
           target: l.target,
           type: l.label,
+          label: l.label,
+          desc: l.desc,
           decs: l.decs,
         }));
         setData({ nodes, links });
@@ -301,14 +306,14 @@ export const KnowledgeGraphPanorama: React.FC = () => {
       .append('g')
       .attr('class', 'link-labels')
       .selectAll('text')
-      .data(processedLinks.filter(l => relations[l.type || ''] || l.decs))
+      .data(processedLinks.filter(l => relations[l.type || ''] || l.desc || l.decs))
       .enter()
       .append('text')
       .attr('font-size', 9)
       .attr('fill', '#64748b')
       .attr('text-anchor', 'middle')
       .attr('dy', -3)
-      .text(l => relations[l.type || ''] || l.decs || '');
+      .text(l => relations[l.type || ''] || l.desc || l.decs || '');
 
     const node = g
       .append('g')

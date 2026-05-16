@@ -87,9 +87,6 @@ const extractAndFixJson = (content: string): any | null => {
 // 智能体提示词模板现在由agentService处理
 // 默认回复模板现在由agentService处理
 
-
-// 移除模拟数据，现在使用真实API调用
-
 // 从localStorage加载状态
 type PrepState = {
   currentStep: PrepStep;
@@ -174,7 +171,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
         if (hasResources) {
           // 存储完整的资源列表
           setNationalResources(resources);
-          
+
           // 构建资源映射（包含URL）
           const urlMap: Record<string, string> = {};
           [...(resources.国平台资源 || []), ...(resources.其他科普资源 || [])].forEach((res: any) => {
@@ -813,7 +810,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
                   </div>
                 </>
               )}
-              
+
               {/* 其他科普资源 */}
               {nationalResources.其他科普资源?.length > 0 && (
                 <>
@@ -846,7 +843,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
                   </div>
                 </>
               )}
-              
+
               {/* 如果都没有，显示后备资源 */}
               {nationalResources.国平台资源?.length === 0 && nationalResources.其他科普资源?.length === 0 && output.resources?.length > 0 && (
                 <>

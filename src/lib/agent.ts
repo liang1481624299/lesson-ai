@@ -99,7 +99,7 @@ export const invokeNavigatorWithKG = async (
 
     // Step 2: 调用知识图谱查询接口
     console.log('\n[Step 2] 查询知识图谱数据库...');
-    const kgResult = await invokeChromaQuery(questions, 8);
+    const kgResult = await invokeChromaQuery(questions, 5);
     console.log(`查询到 ${kgResult.nodes.length} 个节点, ${kgResult.links.length} 条关系`);
 
     if (kgResult.nodes.length === 0) {
@@ -133,61 +133,78 @@ export const invokeNavigatorWithKG = async (
     // Step 4: 根据相关度决定使用哪种数据
     let finalOutput: any;
 
-    if (relevance >= 90) {
-      console.log('\n[Step 4a] 相关度>=90%，使用知识图谱数据');
+    if (relevance >= 80) {
+      console.log('\n[Step 4a] 相关度>=80%，使用知识图谱数据');
 
       // 为知识图谱添加必要的基础节点和关系
       const outputNodes = [...kgResult.nodes];
       const outputLinks = [...kgResult.links];
 
-      // 确保有Topic节点，如果没有则创建一个
-      const hasTopicNode = outputNodes.some((n: any) => n.type === 'Topic' || n.type === 'Theme');
-      if (!hasTopicNode) {
-        // 优先使用AI返回的topicNode
+      // 兼容旧数据：如果后端返回了英文类型，统一改为中文类型
+      outputNodes.forEach((node: any) => {
+        if (node.type === 'Topic' || node.type === 'Theme') {
+          node.type = '主题';
+        }
+        if (node.type === 'Subject') {
+          node.type = '学科';
+        }
+      });
+
+      // 确保有中文“主题”节点，并联通所有“学科”节点
+      let topicNode = outputNodes.find((n: any) => n.type === '主题');
+      if (!topicNode) {
         let topicLabel = '';
         let topicDesc = '';
         if (aiTopicNode.length >= 1) {
           topicLabel = aiTopicNode[0];
           topicDesc = aiTopicNode[1] || `以${topicLabel}为核心的跨学科教学主题`;
         } else {
-          // 尝试从主题中提取关键词作为Topic
           const topicMatch = topic.match(/([^老师]+)老师/i) || topic.match(/^(.+?)(?:主题|备课)/i);
           topicLabel = topicMatch ? topicMatch[1].trim() : topic;
           topicDesc = `以${topicLabel}为核心的跨学科教学主题`;
         }
-        outputNodes.unshift({
+
+        topicNode = {
           id: `topic:${topicLabel}`,
           label: topicLabel,
-          type: 'Topic',
+          type: '主题',
           desc: topicDesc
-        });
-
-        // 添加Topic到Subject的连接
-        const subjectNodes = outputNodes.filter((n: any) => n.type === 'Subject');
-        subjectNodes.forEach((subject: any) => {
-          outputLinks.push({
-            source: `topic:${topicLabel}`,
-            target: subject.id,
-            type: 'COVERS'
-          });
-        });
+        };
+        outputNodes.unshift(topicNode);
       }
+
+      const subjectNodes = outputNodes.filter((n: any) => n.type === '学科');
+      subjectNodes.forEach((subject: any) => {
+        const hasTopicSubjectLink = outputLinks.some((link: any) => (
+          link.source === topicNode.id &&
+          link.target === subject.id
+        ));
+        if (!hasTopicSubjectLink) {
+          outputLinks.push({
+            id: `${topicNode.id}->${subject.id}:涉及`,
+            source: topicNode.id,
+            target: subject.id,
+            type: '涉及',
+            label: '涉及'
+          });
+        }
+      });
 
       finalOutput = {
         drivingQuestion: aiDrivingQuestion,
         gradeSuggestions: aiGradeSuggestions,
-        keyConcepts: aiKeyConcepts.length > 0 ? aiKeyConcepts : kgResult.nodes
-          .filter((n: any) => n.type === 'KnowledgePoint')
+        keyConcepts: aiKeyConcepts.length > 0 ? aiKeyConcepts : outputNodes
+          .filter((n: any) => n.type === '知识点' || n.type === '核心知识点')
           .slice(0, 10)
           .map((n: any) => n.label),
-        subjectConnections: aiSubjectConnections.length > 0 ? aiSubjectConnections : kgResult.nodes
-          .filter((n: any) => n.type === 'Subject')
+        subjectConnections: aiSubjectConnections.length > 0 ? aiSubjectConnections : outputNodes
+          .filter((n: any) => n.type === '学科')
           .map((n: any) => ({
             subject: n.label,
-            concepts: kgResult.nodes
+            concepts: outputNodes
               .filter((ln: any) =>
-                ln.type === 'KnowledgePoint' &&
-                kgResult.links.some((l: any) => l.source === ln.id && l.target === n.id)
+                (ln.type === '知识点' || ln.type === '核心知识点') &&
+                outputLinks.some((l: any) => l.source === ln.id && l.target === n.id)
               )
               .slice(0, 5)
               .map((ln: any) => ln.label)

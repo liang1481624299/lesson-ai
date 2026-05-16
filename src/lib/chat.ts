@@ -46,7 +46,7 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
       url: API_URL,
       model,
       messageCount: messages.length,
-      firstMessagePreview: messages[0]?.content?.substring(0, 100) + '...'
+      firstMessagePreview: messages[0]?.content
     });
 
     const response = await fetch(API_URL, {
@@ -123,7 +123,7 @@ export const queryNationalResources = async (
 // 调用知识图谱查询接口
 export const invokeChromaQuery = async (
   queries: string[],
-  nResults: number = 8
+  nResults: number = 5
 ): Promise<{ nodes: any[]; links: any[] }> => {
   try {
     const response = await fetch(KG_QUERY_URL, {
@@ -204,9 +204,49 @@ const agentPrompts = {
 - 高中阶段只能出现以下学科：语文、数学、英语、物理、化学、生物、历史、思想政治、地理、信息技术、通用技术、体育、音乐、美术、艺术。
 
 **对"knowledgeGraph"的需求：**
-- 节点的个数大于25
-- Topic类型的节点有且只有1个，此外每种类型的节点个数应不少于1个
-- 节点间有连接的顺序：Topic -> Stage -> Grade -> Subject -> Field -> KnowledgePoint/CoreLiteracy/CourseObjective/QualityStandard
+- 节点的个数大于30
+- "主题"类型的节点有且只有1个，此外每种类型的节点个数应不少于1个
+- 节点间按类型连接的顺序：主题 -> 学段 -> 其他
+
+**节点的类型如下：**
+主题
+主题活动
+内容模块
+学习主题
+学习领域
+学情特点
+学段
+学科
+学科大概念
+年级课程
+核心知识点
+核心素养
+知识点
+素养目标
+课程内容
+课程总目标
+
+**关系的类型如下：**
+主题关联学段
+关联
+具备
+具有
+内容模块涉及知识点
+包含
+包含学段
+包含核心素养
+匹配
+单元归属知识领域
+培养
+学习主题包含知识点
+学段关联的学情特点
+学段关联质量标准
+学段包含内容模块
+学段包含年级课程
+学段包含跨学科主题
+学段包含领域
+学段包括课程类别
+
 
 严格按照JSON格式输出以下内容：
 {
@@ -218,13 +258,13 @@ const agentPrompts = {
     "nodes": [{
       "id": "节点ID",
       "label": "节点名称",
-      "type": "类型()",
+      "type": "类型",
       "desc": "简短描述"
     }],
     "links": [{
       "source": "源节点ID",
       "target": "目标节点ID",
-      "type": "类型(HAS_SUBJECT/REL_DOMAINS/RELATED_STANDARD/REQUIRED_GOAL/COVERS/BELONGS_TO/TAUGHT_AT/TAUGHT_IN_GRADE/DEVELOPS)"
+      "type": "类型"
     }
   ]}
 }`,

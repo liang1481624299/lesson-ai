@@ -13,95 +13,55 @@ interface KnowledgeGraphProps {
   onNodeClick?: (node: KnowledgeNode) => void;
 }
 
-// const subjectColors: Record<string, string> = {
-//   '物理': '#ef4444',
-//   '数学': '#3b82f6',
-//   '化学': '#10b981',
-//   '生物': '#22c55e',
-//   '地理': '#8b5cf6',
-//   '信息技术': '#f59e0b',
-//   '通用技术': '#ec4899',
-//   '美术': '#06b6d4',
-//   '音乐': '#84cc16',
-//   '体育': '#f97316',
-//   '历史': '#6366f1',
-//   '科学': '#14b8a6',
-// };
+const getLinkEndpointId = (endpoint: string | KnowledgeNode) => (
+  typeof endpoint === 'string' ? endpoint : endpoint.id
+);
 
-const relations: Record<string, string> = {
-  "HAS_SUBJECT": "相关学科",
-  "REL_DOMAINS": "相关领域",
-  "RELATED_STANDARD": "相关标准",
-  "REQUIRED_GOAL": "培养目标",
-  "COVERS": "覆盖",
-  "BELONGS_TO": "属于",
-  "TAUGHT_AT": "授课学段",
-  "TAUGHT_IN_GRADE": "授课年级",
-  "DEVELOPS": "发展能力",
-}
+const evaluateGraphDensity = (nodeCount: number, linkCount: number) => {
+  if (nodeCount <= 1) return 0;
+  const maxUndirectedLinks = (nodeCount * (nodeCount - 1)) / 2;
+  return linkCount / maxUndirectedLinks;
+};
 
-// const nodeColors: Record<string, string> = {
-//   concept: '#3b82f6',
-//   skill: '#10b981',
-//   standard: '#8b5cf6',
-//   objective: '#f59e0b',
-//   core: '#ec4899',
-//   subject: '#6366f1',
-// };
 const nodeColors: Record<string, string> = {
-  Topic: '#3b82f6',        // 主题 - 亮蓝
-  Theme: '#fb2638',        // 主题 - 亮蓝（与Topic同色）
-  Stage: '#f59e0b',        // 学段 - 亮琥珀
-  Grade: '#64748b',        // 年级 - 亮石灰
-  Subject: '#8b5cf6',      // 学科 - 亮紫
-  Field: '#14b8a6',        // 领域 - 亮青
-  KnowledgePoint: '#22c55e',// 知识点 - 亮绿
-  CoreLiteracy: '#ec4899', // 核心素养 - 亮粉
-  CourseObjective: '#f97316', // 课程目标 - 亮橙
-  QualityStandard: '#6366f1',// 质量标准 - 亮靛
+  主题: '#2563eb',
+  主题活动: '#0ea5e9',
+  内容模块: '#0891b2',
+  学习主题: '#14b8a6',
+  学习领域: '#0d9488',
+  学情特点: '#84cc16',
+  学段: '#f59e0b',
+  学科: '#7c3aed',
+  学科大概念: '#9333ea',
+  年级课程: '#64748b',
+  核心知识点: '#16a34a',
+  核心素养: '#db2777',
+  知识点: '#22c55e',
+  素养目标: '#f97316',
+  课程内容: '#eab308',
+  课程总目标: '#dc2626',
+  课程模块: '#ea580c',
 };
 
-// const nodeSizes: Record<string, number> = {
-//   concept: 20,
-//   skill: 16,
-//   standard: 18,
-//   objective: 22,
-//   core: 26,
-//   subject: 24,
-// };
 const nodeSizes: Record<string, number> = {
-  Topic: 26,            // 对应 concept（主题/概念）
-  Theme: 26,            // 主题（与Topic同大小）
-  Stage: 19,            // 对应 standard（学段接近标准/层级）
-  Grade: 17,            // 年级与学段同类，使用相同大小
-  Subject: 15,          // 对应 subject（学科）
-  Field: 12,            // 对应 skill（领域/技能类较小）
-  KnowledgePoint: 10,   // 知识点视作技能/细分，使用 skill 大小
-  CoreLiteracy: 12,     // 对应 core（核心素养）
-  CourseObjective: 12,  // 对应 objective（课程目标）
-  QualityStandard: 12,  // 对应 standard（质量/标准）
+  主题: 28,
+  主题活动: 24,
+  内容模块: 21,
+  学习主题: 20,
+  学习领域: 22,
+  学情特点: 16,
+  学段: 23,
+  学科: 24,
+  学科大概念: 20,
+  年级课程: 18,
+  核心知识点: 15,
+  核心素养: 19,
+  知识点: 13,
+  素养目标: 17,
+  课程内容: 16,
+  课程总目标: 25,
+  课程模块: 21,
 };
-
-// const typeLabels: Record<string, string> = {
-//   concept: '核心概念',
-//   skill: '技能要求',
-//   standard: '学业标准',
-//   objective: '培养目标',
-//   core: '核心主题',
-//   subject: '学科领域',
-// };、
-const typeLabels: Record<string, string> = {
-  "Topic": "话题",
-  "Theme": "主题",
-  "Subject": "学科",
-  "Stage": "学段",
-  "Grade": "年级",
-  "Field": "领域",
-  "KnowledgePoint": "知识点",
-  "CoreLiteracy": "核心素养",
-  "CourseObjective": "课程目标",
-  "QualityStandard": "质量标准",
-}
 
 export const KnowledgeGraph: React.FC<KnowledgeGraphProps> = ({
   data,
@@ -119,16 +79,65 @@ const svgRef = useRef<SVGSVGElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [, setDimensions] = useState({ width, height });
 
-  // 验证数据：确保所有link引用的节点都存在
-  const nodeMap = useMemo(() => new Map(data.nodes.map(n => [n.id, n])), [data.nodes]);
-  const validLinks = useMemo(() => data.links.filter(l => {
-    const sourceId = typeof l.source === 'string' ? l.source : (l.source as any)?.id;
-    const targetId = typeof l.target === 'string' ? l.target : (l.target as any)?.id;
-    return nodeMap.has(sourceId) && nodeMap.has(targetId);
-  }), [data.links, nodeMap]);
+  const validLinks = useMemo(() => {
+    const nodeMap = new Map(data.nodes.map(node => [node.id, node]));
+    return data.links.filter(link => {
+      const sourceId = getLinkEndpointId(link.source);
+      const targetId = getLinkEndpointId(link.target);
+      return nodeMap.has(sourceId) && nodeMap.has(targetId);
+    });
+  }, [data]);
 
-  if (validLinks.length < data.links.length) {
-    console.warn(`过滤了 ${data.links.length - validLinks.length} 条无效的link`);
+  const renderGraph = useMemo(() => {
+    const adjacency = new Map<string, Set<string>>();
+    data.nodes.forEach(node => {
+      adjacency.set(node.id, new Set());
+    });
+
+    validLinks.forEach(link => {
+      const sourceId = getLinkEndpointId(link.source);
+      const targetId = getLinkEndpointId(link.target);
+      adjacency.get(sourceId)?.add(targetId);
+      adjacency.get(targetId)?.add(sourceId);
+    });
+
+    const visited = new Set<string>();
+    const components: string[][] = [];
+    data.nodes.forEach(node => {
+      if (visited.has(node.id)) return;
+      const queue = [node.id];
+      const component: string[] = [];
+      visited.add(node.id);
+
+      while (queue.length > 0) {
+        const current = queue.shift()!;
+        component.push(current);
+        adjacency.get(current)?.forEach(next => {
+          if (!visited.has(next)) {
+            visited.add(next);
+            queue.push(next);
+          }
+        });
+      }
+
+      components.push(component);
+    });
+
+    const density = evaluateGraphDensity(data.nodes.length, validLinks.length);
+
+    return {
+      nodes: data.nodes,
+      links: validLinks,
+      density,
+      originalNodeCount: data.nodes.length,
+      originalLinkCount: data.links.length,
+      componentCount: components.length,
+      invalidLinkCount: data.links.length - validLinks.length,
+    };
+  }, [data, validLinks]);
+
+  if (renderGraph.invalidLinkCount > 0) {
+    console.warn(`过滤了 ${renderGraph.invalidLinkCount} 条无效的link`);
   }
 
   // Update dimensions when container is available
@@ -159,7 +168,7 @@ const svgRef = useRef<SVGSVGElement>(null);
   }, [width, height]);
 
   const initGraph = useCallback(() => {
-    if (!svgRef.current || data.nodes.length === 0) return;
+    if (!svgRef.current || renderGraph.nodes.length === 0) return;
 
     // 关键修复：完全从DOM直接读取尺寸，不依赖dimensions state，避免死循环和闭包陷阱
     let graphWidth: number;
@@ -186,7 +195,7 @@ const svgRef = useRef<SVGSVGElement>(null);
 
     // 为节点分配随机初始位置，避免所有节点重叠在(0,0)
     type PositionedNode = KnowledgeNode & { x: number; y: number; fx?: number | null; fy?: number | null };
-    const nodesWithPosition: PositionedNode[] = data.nodes.map(node => ({
+    const nodesWithPosition: PositionedNode[] = renderGraph.nodes.map(node => ({
       ...node,
       x: graphWidth / 2 + (Math.random() - 0.5) * graphWidth * 0.6,
       y: graphHeight / 2 + (Math.random() - 0.5) * graphHeight * 0.6,
@@ -195,10 +204,10 @@ const svgRef = useRef<SVGSVGElement>(null);
     // 关键修复：基于nodesWithPosition创建映射，确保连线引用的是带位置的节点对象
     const nodeMap = new Map(nodesWithPosition.map(n => [n.id, n]));
 
-    const processedLinks = validLinks.map(link => ({
+    const processedLinks = renderGraph.links.map(link => ({
       ...link,
-      source: nodeMap.get(typeof link.source === 'string' ? link.source : (link.source as any)?.id) || link.source,
-      target: nodeMap.get(typeof link.target === 'string' ? link.target : (link.target as any)?.id) || link.target,
+      source: nodeMap.get(getLinkEndpointId(link.source)) || link.source,
+      target: nodeMap.get(getLinkEndpointId(link.target)) || link.target,
     }));
 
     const zoomBehavior = d3.zoom<SVGSVGElement, unknown>()
@@ -236,8 +245,8 @@ const svgRef = useRef<SVGSVGElement>(null);
     // 第一遍：统计每对节点之间的连线总数
     const linkCountMap = new Map<string, number>();
     processedLinks.forEach(link => {
-      const sourceId = typeof link.source === 'string' ? link.source : (link.source as any)?.id;
-      const targetId = typeof link.target === 'string' ? link.target : (link.target as any)?.id;
+      const sourceId = getLinkEndpointId(link.source as string | KnowledgeNode);
+      const targetId = getLinkEndpointId(link.target as string | KnowledgeNode);
       const key = sourceId < targetId ? `${sourceId}-${targetId}` : `${targetId}-${sourceId}`;
       linkCountMap.set(key, (linkCountMap.get(key) || 0) + 1);
     });
@@ -245,13 +254,13 @@ const svgRef = useRef<SVGSVGElement>(null);
     // 第二遍：为每条连线分配索引
     const linkIndexMap = new Map<string, number>();
     const linksWithIndex = processedLinks.map((link, index) => {
-      const sourceId = typeof link.source === 'string' ? link.source : (link.source as any)?.id;
-      const targetId = typeof link.target === 'string' ? link.target : (link.target as any)?.id;
+      const sourceId = getLinkEndpointId(link.source as string | KnowledgeNode);
+      const targetId = getLinkEndpointId(link.target as string | KnowledgeNode);
       const key = sourceId < targetId ? `${sourceId}-${targetId}` : `${targetId}-${sourceId}`;
-      
+
       const currentIndex = linkIndexMap.get(key) || 0;
       linkIndexMap.set(key, currentIndex + 1);
-      
+
       return {
         ...link,
         linkIndex: index,
@@ -278,7 +287,7 @@ const svgRef = useRef<SVGSVGElement>(null);
       .append('g')
       .attr('class', 'link-labels')
       .selectAll('text')
-      .data(linksWithIndex.filter((l) => relations[l.type] || l.decs))
+      .data(linksWithIndex.filter((l) => l.label || ''))
       .enter()
       .append('text')
       .attr('font-size', 9)
@@ -286,7 +295,7 @@ const svgRef = useRef<SVGSVGElement>(null);
       .attr('text-anchor', 'middle')
       .attr('dy', -8)
       .text((l) => {
-        const typeLabel = relations[l.type] || '';
+        const typeLabel = l.label || '';
         const decsLabel = l.decs || '';
         if (typeLabel && decsLabel) {
           return `${typeLabel}: ${decsLabel}`;
@@ -365,7 +374,7 @@ const svgRef = useRef<SVGSVGElement>(null);
       .attr('text-anchor', 'middle')
       .attr('font-size', 10)
       .attr('fill', '#64748b')
-      .text((d) => typeLabels[d.type] || '');
+      .text((d) => d.type || '');
 
 
     // 点击事件
@@ -409,11 +418,11 @@ const svgRef = useRef<SVGSVGElement>(null);
         const source = d.source;
         const target = d.target;
         if (!source || !target) return '';
-        
+
         const dx = target.x - source.x;
         const dy = target.y - source.y;
         const dr = Math.sqrt(dx * dx + dy * dy);
-        
+
         // 如果有重复边，使用贝塞尔曲线
         if (d.duplicateTotal > 1 && dr > 0) {
           // 根据重复索引计算偏移量，均匀分布
@@ -427,7 +436,7 @@ const svgRef = useRef<SVGSVGElement>(null);
           const cy = my + ny * offset;
           return `M${source.x},${source.y}Q${cx},${cy} ${target.x},${target.y}`;
         }
-        
+
         // 单条连线使用直线
         return `M${source.x},${source.y}L${target.x},${target.y}`;
       });
@@ -437,11 +446,11 @@ const svgRef = useRef<SVGSVGElement>(null);
         const source = d.source;
         const target = d.target;
         if (!source || !target) return 'translate(0,0)';
-        
+
         const dx = target.x - source.x;
         const dy = target.y - source.y;
         const dr = Math.sqrt(dx * dx + dy * dy);
-        
+
         let x, y;
         // 对于重复边，标签跟随曲线的控制点
         if (d.duplicateTotal > 1 && dr > 0) {
@@ -456,13 +465,13 @@ const svgRef = useRef<SVGSVGElement>(null);
           x = (source.x + target.x) / 2;
           y = (source.y + target.y) / 2 - 8;
         }
-        
+
         return `translate(${x},${y})`;
       });
 
       node.attr('transform', (d) => `translate(${d.x || 0},${d.y || 0})`);
     });
-  }, [data, onNodeClick, validLinks, isFullscreen]);
+  }, [renderGraph, onNodeClick, isFullscreen]);
 
   // Schedule graph initialization after layout so DOM dimensions are ready.
   useLayoutEffect(() => {
@@ -527,6 +536,20 @@ const svgRef = useRef<SVGSVGElement>(null);
               <Info className="w-5 h-5 text-blue-500" />
               跨学科知识图谱
             </CardTitle>
+            <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500">
+              <Badge variant="secondary" className="text-xs">
+                节点 {renderGraph.nodes.length}/{renderGraph.originalNodeCount}
+              </Badge>
+              <Badge variant="secondary" className="text-xs">
+                关系 {renderGraph.links.length}/{renderGraph.originalLinkCount}
+              </Badge>
+              <Badge variant="secondary" className="text-xs">
+                连通分量 {renderGraph.componentCount}
+              </Badge>
+              <Badge variant="secondary" className="text-xs">
+                密度 {renderGraph.density.toFixed(3)}
+              </Badge>
+            </div>
             <div className="flex items-center gap-1">
               <Button
                 variant="ghost"
@@ -568,7 +591,7 @@ const svgRef = useRef<SVGSVGElement>(null);
                   className="w-3 h-3 rounded-full"
                   style={{ backgroundColor: color }}
                 />
-                {typeLabels[type]}
+                {type}
               </Badge>
             ))}
           </div>
@@ -590,11 +613,11 @@ const svgRef = useRef<SVGSVGElement>(null);
                     <div className="flex gap-2 mt-1">
                       <Badge
                         style={{
-                          backgroundColor: nodeColors[selectedNode.type],
+                          backgroundColor: nodeColors[selectedNode.type] || '#64748b',
                           color: 'white',
                         }}
                       >
-                        {typeLabels[selectedNode.type]}
+                        {selectedNode.type}
                       </Badge>
                     </div>
                     {selectedNode.desc && (
