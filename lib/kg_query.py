@@ -48,6 +48,25 @@ NEO4J_PASSWORD = getenv("NEO4J_PASSWORD")
 # ── Chroma 集合名 ─────────────────────────────────────────────────
 COLLECTION_KG = "knowledge_graph"
 COLLECTION_CYPHER = "cypher_queries"
+MAX_CENTER_NODES = 3
+MAX_SUBGRAPH_LINKS = 30
+NODE_TYPE_PRIORITY = {
+    "主题": 8,
+    "项目": 7,
+    "学科": 6,
+    "核心概念": 5,
+    "大概念": 5,
+    "核心素养": 4,
+    "知识点": 3,
+}
+RELATION_TYPE_PRIORITY = {
+    "包含": 8,
+    "涵盖": 7,
+    "涉及": 6,
+    "要掌握": 5,
+    "学习内容涉及知识点": 4,
+    "课程内容涉及知识点": 4,
+}
 
 
 # ─────────────────────────── Embedding ────────────────────────────
@@ -107,6 +126,28 @@ def _format_node(row: dict) -> dict:
     }
 
 
+def _format_relationship(row: dict, distance: float | None = None, hop: int | None = None) -> dict:
+    props = row.get("properties") or {}
+    rel_type = props.get("label") or row.get("type") or ""
+    link = {
+        "id": props.get("id") or row.get("element_id") or "",
+        "neo4jElementId": row.get("element_id"),
+        "type": rel_type,
+        "label": rel_type,
+        "desc": props.get("description") or props.get("desc") or "",
+        "source": row.get("source_id") or "",
+        "target": row.get("target_id") or "",
+        "sourceLabel": row.get("source_label") or "",
+        "targetLabel": row.get("target_label") or "",
+        "properties": props,
+    }
+    if distance is not None:
+        link["distance"] = distance
+    if hop is not None:
+        link["hop"] = hop
+    return link
+
+
 def _execute_read(query: str, **params) -> list[dict]:
     driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
     try:
@@ -147,6 +188,149 @@ def _relationship_link(meta: dict, distance: float | None = None) -> dict:
     return link
 
 
+def _relationship_key(link: dict) -> tuple:
+    return (link.get("source"), link.get("target"), link.get("type"))
+
+
+def _dedupe_relationships(relationships: list[dict]) -> list[dict]:
+    deduped = []
+    seen = set()
+    for relationship in relationships:
+        key = _relationship_key(relationship)
+        if not all(key):
+            key = (relationship.get("id"),)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(relationship)
+    return deduped
+
+
+def _type_priority(value: str, priorities: dict[str, int]) -> int:
+    if not value:
+        return 0
+    if value in priorities:
+        return priorities[value]
+    for key, priority in priorities.items():
+        if key in value:
+            return priority
+    return 1
+
+
+def _log_chroma_hit(query_text: str, meta: dict, distance: float | None) -> None:
+    if meta.get("kind") == "relationship":
+        print(
+            "[KG Chroma Hit] "
+            f"query={query_text} distance={distance} "
+            f"{meta.get('source_label')} -[{meta.get('relation_label') or meta.get('relation_type')}]-> {meta.get('target_label')}",
+            flush=True,
+        )
+        return
+    print(
+        "[KG Chroma Hit] "
+        f"query={query_text} distance={distance} "
+        f"node={meta.get('label')} type={meta.get('type')}",
+        flush=True,
+    )
+
+
+def _select_center_node_ids(chroma_matches: list[dict], limit: int = MAX_CENTER_NODES) -> list[str]:
+    scores: dict[str, float] = {}
+    for match in chroma_matches:
+        meta = match["meta"]
+        distance = match.get("distance")
+        similarity_score = 1 / (1 + distance) if isinstance(distance, int | float) else 1
+
+        if meta.get("kind") == "relationship":
+            endpoints = [
+                (meta.get("source_id"), meta.get("source_type")),
+                (meta.get("target_id"), meta.get("target_type")),
+            ]
+            for node_id, node_type in endpoints:
+                if not node_id:
+                    continue
+                scores[node_id] = scores.get(node_id, 0) + similarity_score + _type_priority(node_type or "", NODE_TYPE_PRIORITY)
+        elif meta.get("kind") == "node" and meta.get("source_id"):
+            node_type = meta.get("type") or ""
+            node_id = meta["source_id"]
+            scores[node_id] = scores.get(node_id, 0) + similarity_score + _type_priority(node_type, NODE_TYPE_PRIORITY)
+
+    return [node_id for node_id, _ in sorted(scores.items(), key=lambda item: item[1], reverse=True)[:limit]]
+
+
+def _fetch_subgraph_by_center_ids(center_ids: list[str], max_links: int = MAX_SUBGRAPH_LINKS) -> dict:
+    if not center_ids:
+        return {"nodes": [], "links": []}
+
+    rows = _execute_read(
+        """
+        MATCH (center)
+        WHERE center.id IN $center_ids
+        MATCH path=(center)-[*1..2]-(neighbor)
+        WITH relationships(path) AS rels, nodes(path) AS path_nodes, length(path) AS hop
+        UNWIND rels AS r
+        WITH DISTINCT r, hop
+        WITH r, min(hop) AS hop
+        MATCH (source)-[r]->(target)
+        RETURN elementId(r) AS element_id,
+               type(r) AS type,
+               properties(r) AS properties,
+               source.id AS source_id,
+               target.id AS target_id,
+               coalesce(source.label, source.name, source.title, source.id) AS source_label,
+               coalesce(target.label, target.name, target.title, target.id) AS target_label,
+               labels(source) AS source_labels,
+               labels(target) AS target_labels,
+               properties(source) AS source_properties,
+               properties(target) AS target_properties,
+               hop AS hop
+        LIMIT $limit
+        """,
+        center_ids=center_ids,
+        limit=max_links * 3,
+    )
+
+    nodes_map = {}
+    links = []
+    for row in rows:
+        source_row = {
+            "element_id": row.get("source_id"),
+            "labels": row.get("source_labels"),
+            "properties": row.get("source_properties"),
+        }
+        target_row = {
+            "element_id": row.get("target_id"),
+            "labels": row.get("target_labels"),
+            "properties": row.get("target_properties"),
+        }
+        source_node = _format_node(source_row)
+        target_node = _format_node(target_row)
+        if source_node.get("id"):
+            nodes_map[source_node["id"]] = source_node
+        if target_node.get("id"):
+            nodes_map[target_node["id"]] = target_node
+        links.append(_format_relationship(row, hop=row.get("hop")))
+
+    links = _rank_and_trim_relationships(_dedupe_relationships(links), center_ids, max_links)
+    linked_node_ids = {link.get("source") for link in links} | {link.get("target") for link in links}
+    nodes = [node for node_id, node in nodes_map.items() if node_id in linked_node_ids]
+    return {"nodes": nodes, "links": links}
+
+
+def _rank_and_trim_relationships(relationships: list[dict], center_ids: list[str], max_links: int) -> list[dict]:
+    center_set = set(center_ids)
+
+    def score(link: dict) -> tuple:
+        endpoint_score = int(link.get("source") in center_set) + int(link.get("target") in center_set)
+        relation_score = _type_priority(link.get("type") or "", RELATION_TYPE_PRIORITY)
+        distance = link.get("distance")
+        distance_score = -(distance or 0) if isinstance(distance, int | float) else 0
+        hop_score = -(link.get("hop") or 1)
+        return (endpoint_score, relation_score, hop_score, distance_score)
+
+    return sorted(relationships, key=score, reverse=True)[:max_links]
+
+
 # ─────────────────────────── 核心查询接口 ─────────────────────────
 
 
@@ -180,6 +364,7 @@ def query_knowledge_graph(queries: list[str], n_results: int = 5) -> list[dict]:
         nodes_map = {}
         relationships = []
         source_ids_to_fetch = set()
+        chroma_matches = []
 
         if chroma_results["documents"] and chroma_results["documents"][0]:
             for i in range(len(chroma_results["documents"][0])):
@@ -187,6 +372,8 @@ def query_knowledge_graph(queries: list[str], n_results: int = 5) -> list[dict]:
                 distance = None
                 if chroma_results.get("distances") and chroma_results["distances"][0]:
                     distance = chroma_results["distances"][0][i]
+                chroma_matches.append({"meta": meta, "distance": distance})
+                _log_chroma_hit(query_text, meta, distance)
 
                 if meta.get("kind") == "node":
                     source_id = meta.get("source_id")
@@ -201,8 +388,33 @@ def query_knowledge_graph(queries: list[str], n_results: int = 5) -> list[dict]:
                         source_ids_to_fetch.add(target_id)
                     relationships.append(_relationship_link(meta, distance))
 
+        center_ids = _select_center_node_ids(chroma_matches)
+        print(f"[KG Centers] query={query_text} centers={center_ids}", flush=True)
+
+        subgraph = _fetch_subgraph_by_center_ids(center_ids)
+        relationships = _dedupe_relationships(relationships + subgraph["links"])
+        relationships = _rank_and_trim_relationships(
+            relationships,
+            center_ids,
+            MAX_SUBGRAPH_LINKS,
+        )
+
+        for node in subgraph["nodes"]:
+            nodes_map[node["id"]] = node
+
+        linked_node_ids = {link.get("source") for link in relationships} | {
+            link.get("target") for link in relationships
+        }
+        source_ids_to_fetch.update(node_id for node_id in linked_node_ids if node_id)
+
         for node in _fetch_nodes_by_source_ids(list(source_ids_to_fetch)):
             nodes_map[node["id"]] = node
+
+        nodes_map = {
+            node_id: node
+            for node_id, node in nodes_map.items()
+            if node_id in linked_node_ids or node_id in source_ids_to_fetch
+        }
 
         query_result = {
             "query": query_text,
