@@ -1,75 +1,20 @@
-# Development only. Production compose lives in deploy/compose/docker-compose.prod.yml
-version: '3.8'
+# Guard file only. Do not use this file for production.
+#
+# Production:
+#   docker compose --env-file /opt/1panel/stacks/env/backend.env \
+#     -f deploy/compose/docker-compose.prod.yml up -d backend
+#
+# Local development:
+#   docker compose -f docker-compose.dev.yml up --build
 
 services:
-  # FastAPI 后端服务
-  backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: production
-    container_name: couda-backend
-    ports:
-      - "${SERVER_PORT:-8000}:8000"
-    environment:
-      - ZHIPUAI_API_KEY=${ZHIPUAI_API_KEY}
-      - NEO4J_URI=${NEO4J_URI}
-      - NEO4J_USERNAME=${NEO4J_USERNAME:-neo4j}
-      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-password}
-      - USER_AUTH_DB_PATH=${USER_AUTH_DB_PATH:-/data/user_auth.db}
-      - SERVER_PORT=8000
-    volumes:
-      # 开发模式：挂载代码实现热重载
-      - .:/app
-      - backend_data:/data
-    depends_on:
-      neo4j:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - couda-network
-    # 开发模式配置（注释掉生产时使用）
-    command: >
-      sh -c "pip install uv && uv run uvicorn main:app --host 0.0.0.0 --port 8000 --reload"
-
-  # Neo4j 图数据库
-  neo4j:
-    image: neo4j:5.28.3
-    container_name: couda-neo4j
-    ports:
-      - "7474:7474"   # HTTP
-      - "7687:7687"   # Bolt
-    environment:
-      - NEO4J_AUTH=${NEO4J_USERNAME:-neo4j}/${NEO4J_PASSWORD:-password}
-      - NEO4J_PLUGINS=["apoc"]
-      - NEO4J_dbms_security_procedures_unrestricted=apoc.*
-    volumes:
-      - neo4j_data:/data
-      - neo4j_logs:/logs
-      - neo4j_import:/var/lib/neo4j/import
-      - neo4j_plugins:/plugins
-    healthcheck:
-      test: ["CMD", "cypher-shell", "-u", "${NEO4J_USERNAME:-neo4j}", "-p", "${NEO4J_PASSWORD:-password}", "RETURN 1"]
-      interval: 10s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-    restart: unless-stopped
-    networks:
-      - couda-network
-
-volumes:
-  backend_data:
-    driver: local
-  neo4j_data:
-    driver: local
-  neo4j_logs:
-    driver: local
-  neo4j_import:
-    driver: local
-  neo4j_plugins:
-    driver: local
-
-networks:
-  couda-network:
-    driver: bridge
+  do-not-use-root-compose:
+    image: alpine:3.20
+    command:
+      - sh
+      - -c
+      - |
+        echo "This root docker-compose.yml is intentionally disabled."
+        echo "Use docker-compose.dev.yml for local development."
+        echo "Use deploy/compose/docker-compose.prod.yml for 1Panel production."
+        exit 1

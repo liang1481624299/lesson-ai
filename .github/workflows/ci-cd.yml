@@ -98,17 +98,27 @@ jobs:
 
             DEPLOY_PATH="${{ vars.ONEPANEL_DEPLOY_PATH }}"
             COMPOSE_FILE="${{ vars.ONEPANEL_COMPOSE_FILE != '' && vars.ONEPANEL_COMPOSE_FILE || 'deploy/compose/docker-compose.prod.yml' }}"
-            ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '.env' }}"
+            ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '/opt/1panel/stacks/env/backend.env' }}"
             DEPLOY_BRANCH="${{ steps.deploy_config.outputs.deploy_branch }}"
+            REPO_HTTPS_URL="https://github.com/${{ github.repository }}.git"
             REPO_SSH_URL="git@github.com:${{ github.repository }}.git"
-            AUTH_GIT_USERNAME="${{ secrets.ONEPANEL_GIT_USERNAME }}"
             AUTH_GIT_TOKEN="${{ secrets.ONEPANEL_GIT_TOKEN }}"
 
-            auth_repo_url() {
-              if [ -n "$AUTH_GIT_USERNAME" ] && [ -n "$AUTH_GIT_TOKEN" ]; then
-                printf 'https://%s:%s@github.com/%s.git\n' "$AUTH_GIT_USERNAME" "$AUTH_GIT_TOKEN" "${{ github.repository }}"
+            fetch_origin() {
+              if [ -n "$AUTH_GIT_TOKEN" ]; then
+                auth_header="$(printf 'x-access-token:%s' "$AUTH_GIT_TOKEN" | base64 | tr -d '\n')"
+                git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" fetch --prune origin "$DEPLOY_BRANCH"
               else
-                printf '%s\n' "$REPO_SSH_URL"
+                git fetch --prune origin "$DEPLOY_BRANCH"
+              fi
+            }
+
+            clone_repo() {
+              if [ -n "$AUTH_GIT_TOKEN" ]; then
+                auth_header="$(printf 'x-access-token:%s' "$AUTH_GIT_TOKEN" | base64 | tr -d '\n')"
+                git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" clone --branch "$DEPLOY_BRANCH" --single-branch "$REPO_HTTPS_URL" "$DEPLOY_PATH"
+              else
+                git clone --branch "$DEPLOY_BRANCH" --single-branch "$REPO_SSH_URL" "$DEPLOY_PATH"
               fi
             }
 
@@ -116,10 +126,12 @@ jobs:
 
             if [ -d "$DEPLOY_PATH/.git" ]; then
               cd "$DEPLOY_PATH"
-              if [ -n "$AUTH_GIT_USERNAME" ] && [ -n "$AUTH_GIT_TOKEN" ]; then
-                git remote set-url origin "$(auth_repo_url)"
+              if [ -n "$AUTH_GIT_TOKEN" ]; then
+                git remote set-url origin "$REPO_HTTPS_URL"
+              else
+                git remote set-url origin "$REPO_SSH_URL"
               fi
-              git fetch --prune origin "$DEPLOY_BRANCH"
+              fetch_origin
               if git show-ref --verify --quiet "refs/heads/$DEPLOY_BRANCH"; then
                 git checkout "$DEPLOY_BRANCH"
               else
@@ -133,19 +145,31 @@ jobs:
                 exit 1
               fi
 
-              git clone --branch "$DEPLOY_BRANCH" --single-branch "$(auth_repo_url)" "$DEPLOY_PATH"
+              clone_repo
               cd "$DEPLOY_PATH"
+              if [ -n "$AUTH_GIT_TOKEN" ]; then
+                git remote set-url origin "$REPO_HTTPS_URL"
+              fi
             fi
 
             if [ -n "${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}" ]; then
               export COMPOSE_PROJECT_NAME="${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}"
             fi
 
+            case "$ENV_FILE" in
+              /*) ;;
+              *)
+                echo "ONEPANEL_ENV_FILE must be an absolute path outside the repository, for example /opt/1panel/stacks/env/backend.env"
+                exit 1
+                ;;
+            esac
+
             if [ ! -f "$ENV_FILE" ]; then
               echo "Missing runtime env file: $ENV_FILE"
-              echo "Create it from .env.example and fill real secrets before enabling deploy."
+              echo "Create it from .env.example outside the repository and fill real secrets before enabling deploy."
               exit 1
             fi
 
+            docker network create ges-runtime 2>/dev/null || true
             docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" build backend
             docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d backend

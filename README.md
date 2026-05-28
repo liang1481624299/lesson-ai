@@ -1,5 +1,18 @@
 # Backend
 
+## Docker Compose Files
+
+- `docker-compose.dev.yml` is for local development only. It mounts the repository into `/app`, enables reload, and may start local Neo4j.
+- `deploy/compose/docker-compose.prod.yml` is the only supported production compose file for 1Panel.
+- `docker-compose.yml` is a guard file that fails loudly to prevent accidental production use.
+
+Production operators should use:
+
+```bash
+docker compose --env-file /opt/1panel/stacks/env/backend.env \
+  -f deploy/compose/docker-compose.prod.yml up -d backend
+```
+
 ## 生成知识图谱查询数据
 
 知识图谱查询数据需要先从 Neo4j 导出语义文件，再构建 Chroma 向量库。

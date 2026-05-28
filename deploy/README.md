@@ -2,8 +2,9 @@
 
 ## 1Panel stack shape
 
-- The `1Panel` application stack should include `nginx` and `backend` only.
+- The backend `1Panel` application stack should include `backend` only.
 - `Neo4j` stays outside this compose file and is injected through environment variables.
+- The production stack must point at `deploy/compose/docker-compose.prod.yml`; the root `docker-compose.yml` is a guard file and must not be used for production.
 
 ## Runtime environment
 
@@ -12,19 +13,42 @@
 - `deploy/compose/docker-compose.prod.yml` supports local build by default and tags the result as `ges-backend:local`.
 - Optional: set `BACKEND_IMAGE` in `.env` if you want a custom local tag.
 
+Production runtime values must not live in the repository checkout. Use:
+
+```text
+/opt/1panel/stacks/env/backend.env
+```
+
+`1Panel` and GitHub Actions should set `ONEPANEL_ENV_FILE` to that absolute path. The deploy workflow must not create or overwrite repository `.env`.
+
+## Shared runtime network
+
+Production frontend and backend containers communicate through a shared external Docker network:
+
+```bash
+docker network create ges-runtime 2>/dev/null || true
+```
+
+The backend service publishes the `backend` network alias. The frontend uses:
+
+```text
+BACKEND_UPSTREAM=http://backend:8000
+```
+
 ## CI/CD strategy
 
 - GitHub Actions deploy job SSHes to the server, updates backend source with `git fetch/reset`, then runs:
-  - `docker compose build backend`
-  - `docker compose up -d backend`
+  - `docker network create ges-runtime 2>/dev/null || true`
+  - `docker compose --env-file /opt/1panel/stacks/env/backend.env -f deploy/compose/docker-compose.prod.yml build backend`
+  - `docker compose --env-file /opt/1panel/stacks/env/backend.env -f deploy/compose/docker-compose.prod.yml up -d backend`
 - Deployment no longer depends on pulling backend image from `GHCR`/`ACR`.
 
 ## First-time 1Panel setup
 
 1. Choose a server directory for backend repository checkout, for example `/opt/1panel/stacks/backend`.
-2. Copy `.env.example` to `.env` in that directory and fill in real runtime values.
+2. Copy `.env.example` to `/opt/1panel/stacks/env/backend.env` and fill in real runtime values.
 3. In `1Panel`, create the backend stack by pointing at `deploy/compose/docker-compose.prod.yml` in that repository directory.
-4. Keep the runtime `.env` file on the server. GitHub Actions will use this file during remote `docker compose build/up`.
+4. Keep the runtime env file outside the repository checkout. GitHub Actions will use this file during remote `docker compose build/up`.
 
 ## GitHub Actions variables
 
@@ -33,14 +57,13 @@
   - `ONEPANEL_SSH_PORT` optional, defaults to `22`
   - `ONEPANEL_GIT_BRANCH` optional, defaults to workflow trigger branch (`master` in current deploy condition)
   - `ONEPANEL_COMPOSE_FILE` optional, defaults to `deploy/compose/docker-compose.prod.yml`
-  - `ONEPANEL_ENV_FILE` optional, defaults to `.env`
+  - `ONEPANEL_ENV_FILE` optional, defaults to `/opt/1panel/stacks/env/backend.env`; custom values must be absolute paths outside the repository
   - `ONEPANEL_COMPOSE_PROJECT_NAME` optional
 - Repository secrets:
   - `ONEPANEL_SSH_HOST`
   - `ONEPANEL_SSH_USER`
   - `ONEPANEL_SSH_KEY`
-  - `ONEPANEL_GIT_USERNAME` optional, used when server cannot directly pull repository and HTTPS token access is required
-  - `ONEPANEL_GIT_TOKEN` optional, used with `ONEPANEL_GIT_USERNAME` for both first-time clone and later `git fetch` updates
+  - `ONEPANEL_GIT_TOKEN` optional, used as a temporary HTTPS auth header when the server cannot directly pull the private repository with SSH
 
 ## Local build performance notes
 
