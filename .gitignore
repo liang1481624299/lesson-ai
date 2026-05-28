@@ -17,3 +17,6 @@ chroma_kg_db/
 ~$*.xlsx
 add_teaching_designs.py
 check_data.py
+
+# Runtime operation backups
+ops/mongodb/*.inspect.backup.*.json

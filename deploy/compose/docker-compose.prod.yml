@@ -17,8 +17,8 @@ services:
       USER_AUTH_DB_PATH: "${USER_AUTH_DB_PATH:-/data/user_auth.db}"
       SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-168}"
       CHROMA_PERSIST: "${CHROMA_PERSIST:-false}"
-      CHROMA_PERSIST_DIR: "${CHROMA_PERSIST_DIR:-/data/chroma}"
-      CHROMA_RESOURCE_PERSIST_DIR: "${CHROMA_RESOURCE_PERSIST_DIR:-/data/chroma_excel_db}"
+      CHROMA_PERSIST_DIR: "/data/chroma_kg_db"
+      CHROMA_RESOURCE_PERSIST_DIR: "/data/chroma_excel_db"
       MONGODB_URI: "${MONGODB_URI:-mongodb://mongodb:27017}"
       MONGODB_DB: "${MONGODB_DB:-prep_system}"
     command:
