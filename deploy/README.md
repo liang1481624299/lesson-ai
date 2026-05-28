@@ -10,6 +10,21 @@
 - Runtime defaults live in [`../.env.example`](../.env.example).
 - `deploy/compose/docker-compose.prod.yml` expects `FRONTEND_IMAGE` and `BACKEND_UPSTREAM`.
 - Real runtime values should stay on the server or in GitHub Secrets, not in the repository.
+- Production runtime values should live outside the repository at `/opt/1panel/stacks/env/frontend.env`.
+
+## Shared runtime network
+
+Production frontend and backend containers communicate through a shared external Docker network:
+
+```bash
+docker network create ges-runtime 2>/dev/null || true
+```
+
+The backend service publishes the `backend` network alias. The frontend uses:
+
+```text
+BACKEND_UPSTREAM=http://backend:8000
+```
 
 ## CI/CD strategy
 
@@ -24,7 +39,7 @@
 ## First-time 1Panel setup
 
 1. Put this repository's deployment files on the server, for example under `/opt/1panel/stacks/frontend`.
-2. Copy `.env.example` to `.env` in that directory.
+2. Copy `.env.example` to `/opt/1panel/stacks/env/frontend.env`.
 3. Fill in at least `FRONTEND_IMAGE`, `FRONTEND_PORT`, and `BACKEND_UPSTREAM`.
 4. In `1Panel`, create the frontend stack by pointing at `deploy/compose/docker-compose.prod.yml` in that server directory.
 
@@ -35,7 +50,7 @@
   - `ONEPANEL_DEPLOY_PATH`
   - `ONEPANEL_SSH_PORT` optional, defaults to `22`
   - `ONEPANEL_COMPOSE_FILE` optional, defaults to `deploy/compose/docker-compose.prod.yml`
-  - `ONEPANEL_ENV_FILE` optional, defaults to `.env`
+  - `ONEPANEL_ENV_FILE` optional, defaults to `/opt/1panel/stacks/env/frontend.env`; custom values must be absolute paths outside the repository
   - `ONEPANEL_COMPOSE_PROJECT_NAME` optional
 - Repository secrets:
   - `ONEPANEL_SSH_HOST`

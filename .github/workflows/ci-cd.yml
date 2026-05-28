@@ -151,7 +151,7 @@ jobs:
 
             DEPLOY_PATH="${{ vars.ONEPANEL_DEPLOY_PATH }}"
             COMPOSE_FILE="${{ vars.ONEPANEL_COMPOSE_FILE != '' && vars.ONEPANEL_COMPOSE_FILE || 'deploy/compose/docker-compose.prod.yml' }}"
-            ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '.env' }}"
+            ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '/opt/1panel/stacks/env/frontend.env' }}"
             IMAGE_REPO="${{ env.REGISTRY }}/${{ env.REGISTRY_NAMESPACE }}/${{ env.IMAGE_NAME }}"
             IMAGE_TAG="sha-${{ github.sha }}"
 
@@ -174,9 +174,17 @@ jobs:
               export COMPOSE_PROJECT_NAME="${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}"
             fi
 
+            case "$ENV_FILE" in
+              /*) ;;
+              *)
+                echo "ONEPANEL_ENV_FILE must be an absolute path outside the repository, for example /opt/1panel/stacks/env/frontend.env"
+                exit 1
+                ;;
+            esac
+
             if [ ! -f "$ENV_FILE" ]; then
               echo "Missing runtime env file: $ENV_FILE"
-              echo "Create it from .env.example and fill real runtime values before enabling deploy."
+              echo "Create it from .env.example outside the repository and fill real runtime values before enabling deploy."
               exit 1
             fi
 
@@ -184,6 +192,7 @@ jobs:
 
             update_env_var "FRONTEND_IMAGE" "${IMAGE_REPO}:${IMAGE_TAG}" "$ENV_FILE"
 
+            docker network create ges-runtime 2>/dev/null || true
             docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" pull frontend
             docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d frontend
             docker image prune -f
