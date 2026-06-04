@@ -7,21 +7,21 @@
 Read these files in this order before making repo-level changes:
 
 1. `.github/copilot-instructions.md`
-2. `Project.md`
-3. `Task.md`
-4. `coding.md`
-5. `CLAUDE.md`
+2. `docs/agent/Project.md`
+3. `docs/agent/Task.md`
+4. `docs/agent/coding.md`
+5. `docs/agent/CLAUDE.md`
 6. `README.md`
-7. `docx/` when examining plan documents for upcoming features
+7. `docs/paln/` when examining plan documents for upcoming features
 
 Use them with a clear split:
 
 - `AGENTS.md`: quick entrypoint and mandatory rules
 - `.github/copilot-instructions.md`: vexp tooling, repository layout, editing scope
-- `Project.md`: project goals, architecture, and key control points
-- `Task.md`: phase-based execution backlog and current status
-- `coding.md`: repository coding conventions and validation order
-- `CLAUDE.md`: short operational entrypoint for Claude-style agents
+- `docs/agent/Project.md`: project goals, architecture, and key control points
+- `docs/agent/Task.md`: phase-based execution backlog and current status
+- `docs/agent/coding.md`: repository coding conventions and validation order
+- `docs/agent/CLAUDE.md`: short operational entrypoint for Claude-style agents
 
 > **Maintenance note**: This is the single source of truth for agent document reading order. When adding or removing an agent-facing document, update this list first — no other doc maintains its own copy.
 
@@ -41,7 +41,7 @@ Do not delegate the current blocker when your next action depends on the result.
 
 1. This is a **single-backend FastAPI project**. The backend lives in the repo root (`main.py` + `lib/`). Do not create unrelated sub-service directories.
 2. The frontend is a separate repository at `../app2`. When tasks span both repos, clearly mark the boundary and do not silently change one to fix an issue in the other.
-3. AI chat uses **ZhipuAI (GLM)** by default. All chat calls go through `POST /api/chat`. DeepSeek V4 Pro integration is planned in `docx/DeepSeek_V4_Pro接入与AI提供商切换方案.md`.
+3. AI chat uses **ZhipuAI (GLM)** by default. All chat calls go through `POST /api/chat`. DeepSeek V4 Pro integration is planned in `docs/paln/active/DeepSeek_V4_Pro接入与AI提供商切换方案.md`.
 4. Knowledge graph queries use **SiliconFlow embedding → Chroma → Neo4j**. The core flow is in `lib/kg_query.py`.
 5. Embedding has a priority chain: SiliconFlow first, ZhipuAI fallback. Do not break this fallback.
 6. User auth is **SQLite-backed** (`user_auth.db`) with argon2 hashing, managed in `lib/user_auth.py`.
@@ -51,8 +51,8 @@ Do not delegate the current blocker when your next action depends on the result.
 10. Environment variables are loaded from `.env` via `python-dotenv`. `ZHIPUAI_API_KEY` is the only strictly required one.
 11. Prefer the smallest useful change. Do not restructure unrelated code.
 12. After the first real edit, run the narrowest validation you can. Do not batch many edits and validate only at the end.
-13. Docs-only or repo-meta changes (`.editorconfig`, `AGENTS.md`, `Project.md`, etc.) usually do not need runtime validation unless the user explicitly asks. Runtime code changes do.
-14. For project-scoped work, keep `Project.md`, `Task.md`, and `coding.md` aligned so the next agent session can resume from files instead of chat history.
+13. Docs-only or repo-meta changes (`.editorconfig`, `AGENTS.md`, `docs/agent/Project.md`, etc.) usually do not need runtime validation unless the user explicitly asks. Runtime code changes do.
+14. For project-scoped work, keep `docs/agent/Project.md`, `docs/agent/Task.md`, and `docs/agent/coding.md` aligned so the next agent session can resume from files instead of chat history.
 
 ## Quick Repo Map
 
@@ -64,7 +64,7 @@ Do not delegate the current blocker when your next action depends on the result.
   - `runtime_config.py`: environment variable parsing with defaults
 - `tests/`: unittest-based test suite
 - `data/`: Neo4j semantic text JSONL data files
-- `docx/`: documentation and implementation plans
+- `docs/`: documentation (agent docs in `docs/agent/`, plans in `docs/paln/`)
 - `deploy/`: production deployment configs (compose, nginx)
 - `ops/`: operational runbooks and database stacks
 
