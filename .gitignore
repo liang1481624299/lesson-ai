@@ -1,5 +1,7 @@
 __pycache__
 .idea/
+.vexp/
+.vscode/
 *.pyc
 *.pyo
 *.pyd
@@ -16,7 +18,14 @@ chroma_excel_db/
 chroma_kg_db/
 ~$*.xlsx
 add_teaching_designs.py
-check_data.py
+
+# Cache & tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 
 # Runtime operation backups
 ops/mongodb/*.inspect.backup.*.json

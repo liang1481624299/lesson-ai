@@ -24,8 +24,9 @@ wheels/
 venv/
 ENV/
 
-# IDE
+# IDE & tools
 .vscode/
+.vexp/
 .idea/
 *.swp
 *.swo

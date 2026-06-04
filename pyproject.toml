@@ -1,7 +1,7 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "Add your description here"
+description = "GES 教育智能平台 — 跨学科备课与案例交流后端服务"
 requires-python = ">=3.10"
 dependencies = [
     "sniffio>=1.3.1",
@@ -19,6 +19,65 @@ dependencies = [
     "pymongo>=4.6.0",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.15.0",
+    "mypy>=1.0.0",
+    "pre-commit>=3.0.0",
+]
+
 [[tool.uv.index]]
 url = "https://pypi.tuna.tsinghua.edu.cn/simple"
 default = true
+
+# ── ruff (linter + formatter) ──
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+extend-exclude = [
+    ".venv",
+    "chroma_excel_db",
+    "chroma_kg_db",
+    "data",
+    "*.ipynb",
+]
+
+[tool.ruff.lint]
+select = [
+    "F",    # pyflakes (未定义变量、未使用 import 等)
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "B",    # flake8-bugbear (常见 bug 模式)
+    "I",    # isort (import 排序)
+    "UP",   # pyupgrade (使用新语法)
+]
+ignore = [
+    "E501", # 行太长（AI 经常写出长行，不挡）
+]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+order-by-type = true
+known-first-party = ["lib", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+# ── pytest ──
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
+python_functions = "test_*"
+addopts = "-v --tb=short"
+
+# ── mypy (类型检查) ──
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+follow_imports = "skip"
+check_untyped_defs = false
+warn_return_any = false
+warn_unused_ignores = false

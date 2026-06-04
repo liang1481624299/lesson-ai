@@ -1,0 +1,97 @@
+# AGENTS.md
+
+> AI coding agents should read this file first. Humans looking for setup or usage should read `README.md`.
+
+## Source Of Truth
+
+Read these files in this order before making repo-level changes:
+
+1. `.github/copilot-instructions.md`
+2. `Project.md`
+3. `Task.md`
+4. `coding.md`
+5. `CLAUDE.md`
+6. `README.md`
+7. `docx/` when examining plan documents for upcoming features
+
+Use them with a clear split:
+
+- `AGENTS.md`: quick entrypoint and mandatory rules
+- `.github/copilot-instructions.md`: vexp tooling, repository layout, editing scope
+- `Project.md`: project goals, architecture, and key control points
+- `Task.md`: phase-based execution backlog and current status
+- `coding.md`: repository coding conventions and validation order
+- `CLAUDE.md`: short operational entrypoint for Claude-style agents
+
+> **Maintenance note**: This is the single source of truth for agent document reading order. When adding or removing an agent-facing document, update this list first — no other doc maintains its own copy.
+
+## Sub-Agent Guidance
+
+When the active tool policy and the user permit delegation, use sub-agents for bounded sidecar work instead of manually chaining large context-gathering sessions.
+
+Good uses:
+
+- independent codebase questions with a precise target
+- research-only tasks that do not block the immediate local step
+- parallel validation of a hypothesis
+
+Do not delegate the current blocker when your next action depends on the result. Do not let multiple agents edit the same files.
+
+## Mandatory Rules
+
+1. This is a **single-backend FastAPI project**. The backend lives in the repo root (`main.py` + `lib/`). Do not create unrelated sub-service directories.
+2. The frontend is a separate repository at `../app2`. When tasks span both repos, clearly mark the boundary and do not silently change one to fix an issue in the other.
+3. AI chat uses **ZhipuAI (GLM)** by default. All chat calls go through `POST /api/chat`. DeepSeek V4 Pro integration is planned in `docx/DeepSeek_V4_Pro接入与AI提供商切换方案.md`.
+4. Knowledge graph queries use **SiliconFlow embedding → Chroma → Neo4j**. The core flow is in `lib/kg_query.py`.
+5. Embedding has a priority chain: SiliconFlow first, ZhipuAI fallback. Do not break this fallback.
+6. User auth is **SQLite-backed** (`user_auth.db`) with argon2 hashing, managed in `lib/user_auth.py`.
+7. MongoDB stores prep plans and teaching cases. Chroma has two instances: KG (`chroma_kg_db/`) and Resources (`chroma_excel_db/`).
+8. Neo4j is optional (controlled by `NEO4J_REQUIRED` env var). Do not assume it's available unless the env var is set.
+9. The project uses **uv** as the package manager. Dependencies are in `pyproject.toml`. Use `uv sync` to install.
+10. Environment variables are loaded from `.env` via `python-dotenv`. `ZHIPUAI_API_KEY` is the only strictly required one.
+11. Prefer the smallest useful change. Do not restructure unrelated code.
+12. After the first real edit, run the narrowest validation you can. Do not batch many edits and validate only at the end.
+13. Docs-only or repo-meta changes (`.editorconfig`, `AGENTS.md`, `Project.md`, etc.) usually do not need runtime validation unless the user explicitly asks. Runtime code changes do.
+14. For project-scoped work, keep `Project.md`, `Task.md`, and `coding.md` aligned so the next agent session can resume from files instead of chat history.
+
+## Quick Repo Map
+
+- `main.py`: FastAPI application entrypoint (40+ routes)
+- `lib/`: business logic modules
+  - `kg_query.py`: knowledge graph query orchestration (embedding → Chroma → Neo4j)
+  - `neo4j_client.py`: Neo4j connection management (lazy singleton)
+  - `user_auth.py`: SQLite-backed auth with argon2 hashing
+  - `runtime_config.py`: environment variable parsing with defaults
+- `tests/`: unittest-based test suite
+- `data/`: Neo4j semantic text JSONL data files
+- `docx/`: documentation and implementation plans
+- `deploy/`: production deployment configs (compose, nginx)
+- `ops/`: operational runbooks and database stacks
+
+## Start Here For Common Tasks
+
+### AI Chat / ZhipuAI Issues
+
+Start with:
+- `main.py`: `generate_stream()`, `POST /api/chat`, `ai_generate()`
+- `lib/runtime_config.py`: `get_api_key()`, env var parsing
+
+### Knowledge Graph Issues
+
+Start with:
+- `lib/kg_query.py`: full KG query pipeline
+- `main.py`: `POST /api/kg/query`, `POST /api/kg/query/single`
+- `lib/neo4j_client.py`: Neo4j driver management
+
+### Prep Plan / MongoDB Issues
+
+Start with:
+- `main.py`: `POST /api/plans` through `DELETE /api/plans/{plan_id}`
+- MongoDB connection class in `main.py` (singleton pattern)
+
+### Auth Issues
+
+Start with:
+- `lib/user_auth.py`: `UserAuthManager`
+- `main.py`: auth routes (`/api/auth/*`)
+- `lib/runtime_config.py`: `get_user_auth_db_path()`
