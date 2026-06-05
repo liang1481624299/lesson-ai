@@ -121,10 +121,11 @@ def get_default_ai_provider() -> str: ...  # 从 DEFAULT_AI_PROVIDER 环境变�
   "model": "glm-4",          // 保留，用于智谱模式
   "stream": true,
   "provider": "zhipu"        // 新增字段: "zhipu" | "deepseek"
-
-> **路由规则**：provider 字段是路由的**唯一依据**，model 字段只透传给下游 API 的 model 参数。
-> 当 provider=deepseek 时，无论 model 值是什么，都路由到 DeepSeekProvider；model 仅作为请求参数传给 DeepSeek API。
 }
+```
+
+> **路由规则**：`provider` 字段是路由的**唯一依据**，`model` 字段只透传给下游 API 的 `model` 参数。
+> 当 `provider=deepseek` 时，无论 `model` 值是什么，都路由到 DeepSeekProvider；`model` 仅作为请求参数传给 DeepSeek API。
 ```
 
 后端路由逻辑：
@@ -197,7 +198,10 @@ response = client.chat.completions.create(
 
 ---
 
-## 三、前端改造方案
+## 三、前端改造方案（`app2` 仓库）
+
+> 本节涉及的所有文件均位于 **前端 `app2` 仓库**（`../app2`），与本后端仓库独立。
+> 以下代码变更需在 `app2` 仓库中操作。
 
 ### 3.1 UI 变更点
 
@@ -274,7 +278,7 @@ DeepSeek 思考模式下，流式响应可能包含思考链。前端 SSE 解析
 
 ### 3.5 涉及修改的文件清单
 
-| 文件 | 改动内容 |
+| 文件（`app2` 仓库） | 改动内容 |
 |------|----------|
 | `src/types/index.ts` | `PrepState` 新增 `aiProvider`, `deepseekThinking` |
 | `src/components/CrossDisciplinaryPrep.tsx` | 首步添加 AI 切换 UI，读取/写入 provider 状态 |
@@ -313,16 +317,16 @@ DeepSeek 思考模式下，流式响应可能包含思考链。前端 SSE 解析
 
 ## 五、实施步骤（概要）
 
-| 阶段 | 内容 | 预估工作量 |
-|------|------|-----------|
-| **Phase 1** | 后端 `lib/ai_provider.py` 抽象层 + DeepSeek Provider 实现 | 1-2 天 |
-| **Phase 2** | `POST /api/chat` 改造支持 provider 切换 | 0.5 天 |
-| **Phase 3** | 资源生成 `ai_generate()` 改造 | 0.5 天 |
-| **Phase 4** | 环境变量 & 配置 (`runtime_config.py`) 更新 | 0.5 天 |
-| **Phase 5** | 前端 Prep UI 切换控件 | 1 天 |
-| **Phase 6** | 前端 SSE 思考内容解析 + UI 适配 | 1 天 |
-| **Phase 7** | 联调测试（流式/非流式/思考模式/错误处理） | 1-2 天 |
-| **Phase 8** | 更新部署配置：`docker-compose.yml`、`docker-compose.dev.yml`、`.env.example` 加入 `DEEPSEEK_API_KEY` 和 `DEFAULT_AI_PROVIDER`；更新 `AGENTS.md`、`Project.md`、`coding.md` 等源码文档对齐 | 0.5 天 |
+| 阶段 | 仓库 | 内容 | 预估工作量 |
+|------|------|------|-----------|
+| **Phase 1** | `backend` | 后端 `lib/ai_provider.py` 抽象层 + DeepSeek Provider 实现 | 1-2 天 |
+| **Phase 2** | `backend` | `POST /api/chat` 改造支持 provider 切换 | 0.5 天 |
+| **Phase 3** | `backend` | 资源生成 `ai_generate()` 改造 | 0.5 天 |
+| **Phase 4** | `backend` | 环境变量 & 配置 (`runtime_config.py`) 更新 | 0.5 天 |
+| **Phase 5** | `app2` | 前端 Prep UI 切换控件 | 1 天 |
+| **Phase 6** | `app2` | 前端 SSE 思考内容解析 + UI 适配 | 1 天 |
+| **Phase 7** | 联调 | 流式/非流式/思考模式/错误处理（两端配合） | 1-2 天 |
+| **Phase 8** | `backend` | 更新部署配置：`docker-compose.yml`、`docker-compose.dev.yml`、`.env.example` 加入 `DEEPSEEK_API_KEY` 和 `DEFAULT_AI_PROVIDER`；更新 `AGENTS.md`、`Project.md`、`coding.md` 等源码文档对齐 | 0.5 天 |
 
 **总计预估**: 5-7 个工作日
 
