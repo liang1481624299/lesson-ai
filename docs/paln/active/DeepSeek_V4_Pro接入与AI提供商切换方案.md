@@ -1,4 +1,4 @@
-# DeepSeek V4 Pro 接入与 AI 提供商切换方案
+﻿# DeepSeek V4 Pro 接入与 AI 提供商切换方案
 
 > **状态**: 计划阶段 | **分支**: `plan/deepseek-integration-kg-optimization` | **日期**: 2026-06-01
 
@@ -85,6 +85,10 @@ def get_provider(provider_type: AIProviderType) -> BaseAIProvider:
     """工厂函数，根据类型返回对应 provider 实例"""
 ```
 
+> **依赖**: 需要在 `pyproject.toml` 的 `[project] dependencies` 中新增 `"openai>=1.0.0"`（DeepSeek 走 OpenAI 兼容接口），`dev` 组不需要。
+> **消息格式**：当前 `generate_stream()` 接收 `message: str`；抽象层 `chat_stream()` 统一接收 `messages: list[dict]`。
+>   ZhipuProvider 内部将单条 `message: str` 包装为 `[{"role": "user", "content": message}]`，DeepSeekProvider 直接透传已有 messages。
+
 ### 2.2 环境变量
 
 新增文件 `.env` / `docker-compose.yml` 需添加：
@@ -117,6 +121,9 @@ def get_default_ai_provider() -> str: ...  # 从 DEFAULT_AI_PROVIDER 环境变�
   "model": "glm-4",          // 保留，用于智谱模式
   "stream": true,
   "provider": "zhipu"        // 新增字段: "zhipu" | "deepseek"
+
+> **路由规则**：provider 字段是路由的**唯一依据**，model 字段只透传给下游 API 的 model 参数。
+> 当 provider=deepseek 时，无论 model 值是什么，都路由到 DeepSeekProvider；model 仅作为请求参数传给 DeepSeek API。
 }
 ```
 
@@ -153,6 +160,11 @@ def ai_generate(prompt: str, provider_type: AIProviderType = AIProviderType.ZHIP
 ### 2.5 Embedding 保持不变
 
 当前 embedding 采用 SiliconFlow → ZhipuAI 回退链，与 LLM 对话独立。DeepSeek 目前不提供专用 Embedding 模型，**Embedding 层不做改动**。
+
+> ⚠️ **注意**：若用户只配置 `DEEPSEEK_API_KEY` 而不配置 `SILICONFLOW_API_KEY` 和 `ZHIPUAI_API_KEY`，
+>   `get_embedding()` 会因找不到可用 API Key 而报错。因此需至少保证 **SiliconFlow** 或 **ZhipuAI** 其中之一有 Key 用于 embedding。
+>   建议在 `_required_env_status()` 中：当 `DEFAULT_AI_PROVIDER=deepseek` 时条件性放宽 `ZHIPUAI_API_KEY` 的必填要求，
+>   改为检查 `SILICONFLOW_API_KEY or ZHIPUAI_API_KEY`。
 
 ### 2.6 DeepSeek 思考模式实现要点
 
@@ -278,6 +290,8 @@ DeepSeek 思考模式下，流式响应可能包含思考链。前端 SSE 解析
 - 默认 provider 为 `zhipu`，未配置 DeepSeek 时系统行为与当前完全一致
 - 不传 `provider` 字段的旧版前端请求仍正常工作
 - `ZHIPUAI_API_KEY` 依然为必填（除非 `DEFAULT_AI_PROVIDER=deepseek`）
+- `_required_env_status()` 需更新：当 `DEFAULT_AI_PROVIDER=deepseek` 时改为检查 `DEEPSEEK_API_KEY` 而非 `ZHIPUAI_API_KEY`；embedding 链需要至少 `SILICONFLOW_API_KEY` 或 `ZHIPUAI_API_KEY` 之一
+- `GET /ready` 的 `_build_readiness_payload()` 可补充返回当前默认 AI 提供商信息，便于前端诊断
 
 ### 4.2 风险点
 
@@ -308,7 +322,7 @@ DeepSeek 思考模式下，流式响应可能包含思考链。前端 SSE 解析
 | **Phase 5** | 前端 Prep UI 切换控件 | 1 天 |
 | **Phase 6** | 前端 SSE 思考内容解析 + UI 适配 | 1 天 |
 | **Phase 7** | 联调测试（流式/非流式/思考模式/错误处理） | 1-2 天 |
-| **Phase 8** | 文档 & 部署配置更新 | 0.5 天 |
+| **Phase 8** | 更新部署配置：`docker-compose.yml`、`docker-compose.dev.yml`、`.env.example` 加入 `DEEPSEEK_API_KEY` 和 `DEFAULT_AI_PROVIDER`；更新 `AGENTS.md`、`Project.md`、`coding.md` 等源码文档对齐 | 0.5 天 |
 
 **总计预估**: 5-7 个工作日
 
@@ -321,3 +335,4 @@ DeepSeek 思考模式下，流式响应可能包含思考链。前端 SSE 解析
 - [DeepSeek Thinking Mode 说明](https://api-docs.deepseek.com/guides/thinking_mode)
 - [OpenAI Python SDK](https://github.com/openai/openai-python)
 - [FastAPI StreamingResponse](https://fastapi.tiangolo.com/advanced/custom-response/#streamingresponse)
+
