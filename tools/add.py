@@ -1,15 +1,20 @@
-# add.py
 import os
+
 os.environ['HF_ENDPOINT'] = 'https://hf-mirror.com'
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chromadb
-import pandas as pd
 from dotenv import load_dotenv
+import pandas as pd
+
 from lib.runtime_config import ensure_directory, get_chroma_resource_persist_dir
 
 load_dotenv()
 
 # 1. 读取 Excel 文件
-file_path = "car_course.xlsx"
+file_path = os.path.join(os.path.dirname(__file__), "..", "car_course.xlsx")
 df = pd.read_excel(file_path)
 
 # 显示数据情况
@@ -34,7 +39,7 @@ for index, row in df.iterrows():
     # 正确处理 Excel 格式：text 列作为内容，url 列作为元数据
     text = str(row.get("text", "")) if pd.notna(row.get("text", "")) else ""
     url = str(row.get("url", "")) if pd.notna(row.get("url", "")) else ""
-    
+
     # 构建元数据
     metadata = {
         "source_file": file_path,

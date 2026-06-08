@@ -1,15 +1,15 @@
 import argparse
 import json
 import os
-import time
 from pathlib import Path
+import time
 from typing import Any
 
 import chromadb
-import requests
 from dotenv import load_dotenv
+import requests
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent
 BACKEND_DIR = BASE_DIR
 BACKEND_ENV = BACKEND_DIR / ".env"
 DEFAULT_NODES_FILE = BACKEND_DIR / "data" / "neo4j_nodes_semantic_texts.jsonl"

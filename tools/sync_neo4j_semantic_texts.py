@@ -1,14 +1,14 @@
 import argparse
 import json
 import os
-import re
 from pathlib import Path
+import re
 from typing import Any
 
 from dotenv import load_dotenv
 from neo4j import GraphDatabase
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent
 BACKEND_ENV = BASE_DIR / ".env"
 DEFAULT_NODES_OUTPUT = BASE_DIR / "data" / "neo4j_nodes_semantic_texts.jsonl"
 DEFAULT_RELATIONSHIPS_OUTPUT = (

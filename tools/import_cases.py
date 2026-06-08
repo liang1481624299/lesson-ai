@@ -1,6 +1,4 @@
-import json
 from pymongo import MongoClient
-from datetime import datetime
 
 # 连接到 MongoDB
 client = MongoClient('mongodb://localhost:27017')
@@ -943,5 +941,5 @@ collection.delete_many({})
 result = collection.insert_many(cases_data)
 
 print(f"成功导入 {len(result.inserted_ids)} 个案例到 MongoDB")
-print(f"数据库: prep_system")
-print(f"集合: teaching_cases")
+print("数据库: prep_system")
+print("集合: teaching_cases")
