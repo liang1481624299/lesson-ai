@@ -17,7 +17,9 @@ user_auth.db
 chroma_excel_db/
 chroma_kg_db/
 ~$*.xlsx
-add_teaching_designs.py
+
+# 临时工作区（作业/实验，不追踪）
+docs/临时文件夹/
 
 # Cache & tooling
 .pytest_cache/

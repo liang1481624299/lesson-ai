@@ -52,7 +52,7 @@ test/
 deploy/
 *.md
 *.xlsx
-add.py
+tools/
 
 # Logs
 *.log

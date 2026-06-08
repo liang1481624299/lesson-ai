@@ -27,7 +27,7 @@ Validation:
 - Backend logic stays in `main.py` and `lib/`.
 - Frontend is a separate repository (`../app2`). Do not touch it from this repo.
 - Configuration goes through `lib/runtime_config.py` → env vars, never hardcoded.
-- Data scripts (`add.py`, `build_kg_chroma.py`, etc.) are one-off tools, not runtime code.
+- Data scripts (`tools/add.py`, `tools/build_kg_chroma.py`, etc.) are one-off tools, not runtime code.
 
 ## 3. Python / FastAPI Rules
 
