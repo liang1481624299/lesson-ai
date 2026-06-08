@@ -3,15 +3,14 @@
 使用 SQLite 存储用户数据，passlib + argon2 加密密码
 """
 
-import sqlite3
-import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
+import sqlite3
+import uuid
 
 from passlib.context import CryptContext
 
 from lib.runtime_config import get_session_ttl_hours
-
 
 # 密码加密上下文（使用 argon2）
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")

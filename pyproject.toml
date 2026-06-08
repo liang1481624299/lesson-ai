@@ -53,6 +53,7 @@ select = [
 ]
 ignore = [
     "E501", # 行太长（AI 经常写出长行，不挡）
+    "B904", # except 内 raise HTTPException 不加 from e（FastAPI 惯用模式）
 ]
 
 [tool.ruff.lint.isort]

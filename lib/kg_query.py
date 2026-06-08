@@ -4,11 +4,12 @@
 """
 
 from os import getenv
-from os.path import dirname, abspath, join
-from requests import post
-from dotenv import load_dotenv
+from os.path import abspath, dirname, join
+
 from chromadb import PersistentClient
+from dotenv import load_dotenv
 from neo4j import GraphDatabase
+from requests import post
 
 # 加载 .env 文件（使用绝对路径确保从任何目录执行都能找到）
 _backend_dir = dirname(dirname(abspath(__file__)))
@@ -445,8 +446,8 @@ def query_single(text: str, n_results: int = 5) -> dict:
 # ─────────────────────────── CLI 入口 ─────────────────────────────
 
 if __name__ == "__main__":
-    from sys import argv
     from json import dumps
+    from sys import argv
 
     query = argv[1] if len(argv) > 1 else "汽车主题覆盖哪些学科"
     print(f"查询: {query}")
