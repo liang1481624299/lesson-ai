@@ -1,6 +1,5 @@
 """教学案例 CRUD + 评论/点赞 测试"""
 
-import pytest
 
 
 def _register_and_login(client, username="case_user", password="pass123456"):

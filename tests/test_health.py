@@ -1,6 +1,5 @@
 """健康检查与根路由测试"""
 
-import pytest
 
 
 def test_root_returns_message(client):

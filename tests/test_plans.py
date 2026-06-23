@@ -1,6 +1,5 @@
 """备课方案 CRUD 测试"""
 
-import pytest
 
 
 def _register_and_login(client, username="plan_user", password="pass123456"):

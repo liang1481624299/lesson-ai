@@ -1,6 +1,5 @@
 """认证路由测试：注册、登录、session、密码、管理员"""
 
-import pytest
 
 
 # ── 辅助：注册 + 登录，返回 session_id ──

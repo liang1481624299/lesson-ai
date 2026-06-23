@@ -1,8 +1,6 @@
 """知识图谱查询路由测试"""
 
-from unittest.mock import patch
 
-import pytest
 
 
 def test_kg_query_returns_nodes_links(client, mock_kg_query):

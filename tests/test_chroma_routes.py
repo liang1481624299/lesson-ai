@@ -2,8 +2,6 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 
 def test_add_documents(client):
     """添加文档到 Chroma 集合"""

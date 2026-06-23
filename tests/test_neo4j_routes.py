@@ -2,8 +2,6 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 
 def test_create_node(client):
     """创建 Neo4j 节点"""

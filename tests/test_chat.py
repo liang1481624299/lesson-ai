@@ -2,8 +2,6 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 
 def test_chat_sync_mode(client, mock_zhipuai):
     """同步模式：mock ZhipuAI 返回"""

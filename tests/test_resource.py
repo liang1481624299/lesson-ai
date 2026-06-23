@@ -1,8 +1,6 @@
 """资源查询路由测试"""
 
-from unittest.mock import MagicMock, patch
-
-import pytest
+from unittest.mock import MagicMock
 
 
 def test_query_resource_url(client):
