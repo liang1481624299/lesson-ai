@@ -97,7 +97,7 @@ Start with:
 - `lib/runtime_config.py`: `get_user_auth_db_path()`
 
 
-## vexp <!-- vexp v2.0.25 -->
+## vexp <!-- vexp v2.0.32 -->
 
 **MANDATORY: use `run_pipeline` - do NOT grep or glob the codebase.**
 vexp returns pre-indexed, graph-ranked context in a single call.

@@ -3,6 +3,7 @@ fastapi
 uvicorn[standard]
 pydantic
 zhipuai
+neo4j
 chromadb
 passlib[argon2]
 argon2-cffi
