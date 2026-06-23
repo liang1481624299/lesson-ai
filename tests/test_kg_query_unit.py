@@ -2,8 +2,6 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 
 def test_get_embedding_siliconflow():
     """SiliconFlow 成功时使用它"""
@@ -55,8 +53,11 @@ def test_get_embedding_all_fail():
     ):
         from lib.kg_query import get_embedding
 
-        with pytest.raises(ValueError, match="均未配置"):
+        try:
             get_embedding("失败测试")
+            raise AssertionError("Expected ValueError to be raised")
+        except ValueError as e:
+            assert "均未配置" in str(e)
 
 
 def test_select_center_node_ids():
