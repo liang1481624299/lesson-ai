@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { TeachingCase, CaseTheme } from '@/types';
-import { caseThemes } from '@/data/cases';
+import { caseThemes, teachingCases as staticCases } from '@/data/cases';
 import { getSession } from '@/lib/session';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,12 +10,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { 
-  Car, 
-  Building2, 
-  Glasses, 
-  Trophy, 
-  Sprout, 
+import {
+  Car,
+  Building2,
+  Glasses,
+  Trophy,
+  Sprout,
   TrafficCone,
   Plus,
   Edit2,
@@ -77,12 +77,18 @@ export const CaseShowcase: React.FC = () => {
           throw new Error('获取案例失败');
         }
         const data = await response.json();
-        if (data.success) {
+        // 检查返回的案例数据是否有效
+        if (data.success && Array.isArray(data.cases) && data.cases.length > 0) {
           setCases(data.cases);
+        } else {
+          // API 返回空数据时使用静态数据
+          console.log('API 返回案例为空，使用本地静态数据');
+          setCases(staticCases as TeachingCase[]);
         }
       } catch (error) {
-        console.error('加载案例失败:', error);
-        toast.error('加载案例失败，请刷新页面重试');
+        console.error('加载案例失败，使用本地静态数据:', error);
+        // 后端不可用时使用静态数据
+        setCases(staticCases as TeachingCase[]);
       } finally {
         setIsLoading(false);
       }
@@ -396,8 +402,8 @@ export const CaseShowcase: React.FC = () => {
             全部 ({cases.length})
           </TabsTrigger>
           {themes.map(theme => (
-            <TabsTrigger 
-              key={theme.id} 
+            <TabsTrigger
+              key={theme.id}
               value={theme.id}
               className="data-[state=active]:bg-slate-800"
             >
@@ -430,8 +436,8 @@ export const CaseShowcase: React.FC = () => {
             ) : filteredCases.map(caseItem => {
               const theme = themes.find(t => t.id === caseItem.themeId);
               return (
-                <Card 
-                  key={caseItem.id} 
+                <Card
+                  key={caseItem.id}
                   className="cursor-pointer hover:shadow-lg transition-shadow"
                   onClick={() => {
                     fetchCaseDetail(caseItem.id);
@@ -440,7 +446,7 @@ export const CaseShowcase: React.FC = () => {
                 >
                   <CardHeader className="pb-3">
                     <div className="flex items-start justify-between">
-                      <Badge 
+                      <Badge
                         style={{ backgroundColor: theme?.color }}
                         className="text-white"
                       >
