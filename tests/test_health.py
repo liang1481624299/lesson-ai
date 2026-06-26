@@ -1,7 +1,6 @@
 """健康检查与根路由测试"""
 
 
-
 def test_root_returns_message(client):
     resp = client.get("/")
     assert resp.status_code == 200

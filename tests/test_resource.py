@@ -12,6 +12,7 @@ def test_query_resource_url(client):
     }
     # 直接 patch 实例的 get_or_create_collection
     import main
+
     original_method = main.chroma_resource_conn.get_or_create_collection
     main.chroma_resource_conn.get_or_create_collection = MagicMock(return_value=mock_collection)
     try:
@@ -43,6 +44,7 @@ def test_query_national_resources(client, mock_zhipuai):
     mock_zhipuai.return_value.chat.completions.create.return_value = mock_ai_resp
 
     import main
+
     call_count = 0
     original_method = main.chroma_resource_conn.get_or_create_collection
 

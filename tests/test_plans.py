@@ -1,7 +1,6 @@
 """备课方案 CRUD 测试"""
 
 
-
 def _register_and_login(client, username="plan_user", password="pass123456"):
     client.post("/api/auth/register", json={"username": username, "password": password})
     resp = client.post("/api/auth/login", json={"username": username, "password": password})

@@ -1,7 +1,6 @@
 """教学案例 CRUD + 评论/点赞 测试"""
 
 
-
 def _register_and_login(client, username="case_user", password="pass123456"):
     client.post("/api/auth/register", json={"username": username, "password": password})
     resp = client.post("/api/auth/login", json={"username": username, "password": password})

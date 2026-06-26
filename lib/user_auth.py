@@ -19,9 +19,7 @@ pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 class UserAuthManager:
     """用户认证管理器"""
 
-    def __init__(
-        self, db_path: str = "user_auth.db", session_ttl_hours: int | None = None
-    ):
+    def __init__(self, db_path: str = "user_auth.db", session_ttl_hours: int | None = None):
         """
         初始化认证管理器
 
@@ -29,11 +27,7 @@ class UserAuthManager:
             db_path: SQLite 数据库文件路径
         """
         self.db_path = db_path
-        ttl_hours = (
-            session_ttl_hours
-            if session_ttl_hours is not None
-            else get_session_ttl_hours()
-        )
+        ttl_hours = session_ttl_hours if session_ttl_hours is not None else get_session_ttl_hours()
         self.session_ttl = timedelta(hours=max(1, ttl_hours))
         self._ensure_db_directory()
         self._init_database()
@@ -105,9 +99,7 @@ class UserAuthManager:
                 print("[OK] 添加 nickname 列")
 
             if "is_admin" not in columns:
-                cursor.execute(
-                    "ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0"
-                )
+                cursor.execute("ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0")
                 print("[OK] 添加 is_admin 列")
 
             # 创建索引
@@ -313,9 +305,7 @@ class UserAuthManager:
             self._cleanup_expired_sessions(cursor)
 
             # 查询用户
-            cursor.execute(
-                "SELECT user_id, password FROM users WHERE username = ?", (username,)
-            )
+            cursor.execute("SELECT user_id, password FROM users WHERE username = ?", (username,))
             user_record = cursor.fetchone()
 
             if not user_record:
@@ -416,9 +406,7 @@ class UserAuthManager:
         try:
             conn = self._get_connection()
             cursor = conn.cursor()
-            cursor.execute(
-                "SELECT username FROM sessions WHERE session_id = ?", (session_id,)
-            )
+            cursor.execute("SELECT username FROM sessions WHERE session_id = ?", (session_id,))
             session_record = cursor.fetchone()
 
             if not session_record:
@@ -516,9 +504,7 @@ class UserAuthManager:
         except Exception as e:
             return {"success": False, "message": f"获取用户信息失败: {str(e)}"}
 
-    def update_password(
-        self, user_id: str, old_password: str, new_password: str
-    ) -> dict:
+    def update_password(self, user_id: str, old_password: str, new_password: str) -> dict:
         """
         更新密码
 
@@ -538,9 +524,7 @@ class UserAuthManager:
             cursor = conn.cursor()
 
             # 查询用户
-            cursor.execute(
-                "SELECT username, password FROM users WHERE user_id = ?", (user_id,)
-            )
+            cursor.execute("SELECT username, password FROM users WHERE user_id = ?", (user_id,))
             user_record = cursor.fetchone()
 
             if not user_record:
@@ -615,9 +599,7 @@ class UserAuthManager:
             params.append(datetime.now().isoformat())
             params.append(user_id)
 
-            update_query = "UPDATE users SET {} WHERE user_id = ?".format(
-                ", ".join(updates)
-            )
+            update_query = "UPDATE users SET {} WHERE user_id = ?".format(", ".join(updates))
             cursor.execute(update_query, params)
             conn.commit()
             conn.close()
@@ -727,9 +709,7 @@ class UserAuthManager:
             cursor = conn.cursor()
 
             # 查询用户
-            cursor.execute(
-                "SELECT username, password FROM users WHERE user_id = ?", (user_id,)
-            )
+            cursor.execute("SELECT username, password FROM users WHERE user_id = ?", (user_id,))
             user_record = cursor.fetchone()
 
             if not user_record:

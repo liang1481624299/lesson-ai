@@ -1,8 +1,6 @@
 """知识图谱查询路由测试"""
 
 
-
-
 def test_kg_query_returns_nodes_links(client, mock_kg_query):
     """正常查询返回 nodes 和 links"""
     mock_kg_query.return_value = [
