@@ -71,3 +71,8 @@ def get_chroma_resource_persist_dir() -> str:
 
 def ensure_directory(path: str) -> None:
     Path(path).mkdir(parents=True, exist_ok=True)
+
+
+def is_demo_mode() -> bool:
+    """演示模式：跳过登录/session 校验，使用 mock 用户。"""
+    return _parse_bool(os.getenv("DEMO_MODE"), default=False)

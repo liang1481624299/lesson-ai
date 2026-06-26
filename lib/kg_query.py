@@ -83,9 +83,7 @@ def get_embedding(text: str) -> list[float]:
                 "Content-Type": "application/json",
             }
             payload = {"model": SILICONFLOW_MODEL, "input": text}
-            resp = post(
-                SILICONFLOW_EMBED_URL, json=payload, headers=headers, timeout=15
-            )
+            resp = post(SILICONFLOW_EMBED_URL, json=payload, headers=headers, timeout=15)
             resp.raise_for_status()
             return resp.json()["data"][0]["embedding"]
         except Exception:
@@ -150,13 +148,24 @@ def _format_relationship(row: dict, distance: float | None = None, hop: int | No
 
 
 def _execute_read(query: str, **params) -> list[dict]:
-    driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
+    """复用 neo4j_client 单例 driver，避免每次查询新建连接。"""
     try:
-        with driver.session() as session:
-            result = session.run(query, **params)
-            return [dict(r) for r in result]
-    finally:
-        driver.close()
+        from lib.neo4j_client import neo4j_conn
+
+        driver = neo4j_conn.get_driver()
+    except (ValueError, Exception):
+        # fallback：如果单例不可用，仍按原方式创建临时连接
+        tmp_driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
+        try:
+            with tmp_driver.session() as session:
+                result = session.run(query, **params)
+                return [dict(r) for r in result]
+        finally:
+            tmp_driver.close()
+
+    with driver.session() as session:
+        result = session.run(query, **params)
+        return [dict(r) for r in result]
 
 
 def _fetch_nodes_by_source_ids(source_ids: list[str]) -> list[dict]:
@@ -250,16 +259,29 @@ def _select_center_node_ids(chroma_matches: list[dict], limit: int = MAX_CENTER_
             for node_id, node_type in endpoints:
                 if not node_id:
                     continue
-                scores[node_id] = scores.get(node_id, 0) + similarity_score + _type_priority(node_type or "", NODE_TYPE_PRIORITY)
+                scores[node_id] = (
+                    scores.get(node_id, 0)
+                    + similarity_score
+                    + _type_priority(node_type or "", NODE_TYPE_PRIORITY)
+                )
         elif meta.get("kind") == "node" and meta.get("source_id"):
             node_type = meta.get("type") or ""
             node_id = meta["source_id"]
-            scores[node_id] = scores.get(node_id, 0) + similarity_score + _type_priority(node_type, NODE_TYPE_PRIORITY)
+            scores[node_id] = (
+                scores.get(node_id, 0)
+                + similarity_score
+                + _type_priority(node_type, NODE_TYPE_PRIORITY)
+            )
 
-    return [node_id for node_id, _ in sorted(scores.items(), key=lambda item: item[1], reverse=True)[:limit]]
+    return [
+        node_id
+        for node_id, _ in sorted(scores.items(), key=lambda item: item[1], reverse=True)[:limit]
+    ]
 
 
-def _fetch_subgraph_by_center_ids(center_ids: list[str], max_links: int = MAX_SUBGRAPH_LINKS) -> dict:
+def _fetch_subgraph_by_center_ids(
+    center_ids: list[str], max_links: int = MAX_SUBGRAPH_LINKS
+) -> dict:
     if not center_ids:
         return {"nodes": [], "links": []}
 
@@ -313,16 +335,22 @@ def _fetch_subgraph_by_center_ids(center_ids: list[str], max_links: int = MAX_SU
         links.append(_format_relationship(row, hop=row.get("hop")))
 
     links = _rank_and_trim_relationships(_dedupe_relationships(links), center_ids, max_links)
-    linked_node_ids = {link.get("source") for link in links} | {link.get("target") for link in links}
+    linked_node_ids = {link.get("source") for link in links} | {
+        link.get("target") for link in links
+    }
     nodes = [node for node_id, node in nodes_map.items() if node_id in linked_node_ids]
     return {"nodes": nodes, "links": links}
 
 
-def _rank_and_trim_relationships(relationships: list[dict], center_ids: list[str], max_links: int) -> list[dict]:
+def _rank_and_trim_relationships(
+    relationships: list[dict], center_ids: list[str], max_links: int
+) -> list[dict]:
     center_set = set(center_ids)
 
     def score(link: dict) -> tuple:
-        endpoint_score = int(link.get("source") in center_set) + int(link.get("target") in center_set)
+        endpoint_score = int(link.get("source") in center_set) + int(
+            link.get("target") in center_set
+        )
         relation_score = _type_priority(link.get("type") or "", RELATION_TYPE_PRIORITY)
         distance = link.get("distance")
         distance_score = -(distance or 0) if isinstance(distance, int | float) else 0
