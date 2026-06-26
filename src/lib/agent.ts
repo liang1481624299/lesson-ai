@@ -107,34 +107,15 @@ export const invokeNavigatorWithKG = async (
       return invokeAgent('navigator', topic);
     }
 
-    // Step 3: 使用 second prompt 判断相关度
-    console.log('\n[Step 3] 判断知识图谱相关度...');
-    const nodesJson = JSON.stringify(kgResult.nodes);
-    const secondPrompt = getAgentPrompt('chroma2', topic, nodesJson);
-    const secondResponse = await callLLM('glm-4', [
-      { role: 'user', content: secondPrompt }
-    ]);
+    // Step 3: 直接使用 KG 数据（跳过相关度检查 — 比赛演示方案 C）
+    // 只要 KG 查询到节点就直接使用，避免 chroma2 相关度判断导致不必要的回退
+    console.log('\n[Step 3] 跳过相关度检查，直接使用知识图谱数据');
 
-    // 尝试解析相关度
-    let relevance = 0;
-    try {
-      const cleanedResponse = secondResponse.trim();
-      const match = cleanedResponse.match(/(\d+(?:\.\d+)?)\s*%?/);
-      if (match) {
-        relevance = parseFloat(match[1]);
-        if (relevance > 100) relevance = 100;
-      }
-    } catch {
-      console.error('解析相关度失败');
-    }
-
-    console.log(`知识图谱相关度: ${relevance}%`);
-
-    // Step 4: 根据相关度决定使用哪种数据
+    // Step 4: 使用知识图谱数据构建输出
     let finalOutput: any;
 
-    if (relevance >= 80) {
-      console.log('\n[Step 4a] 相关度>=80%，使用知识图谱数据');
+    {
+      console.log('\n[Step 4] 使用知识图谱数据');
 
       // 为知识图谱添加必要的基础节点和关系
       const outputNodes = [...kgResult.nodes];
@@ -213,13 +194,8 @@ export const invokeNavigatorWithKG = async (
           nodes: outputNodes,
           links: outputLinks
         },
-        _kgSource: 'database',
-        _kgRelevance: relevance
+        _kgSource: 'database'
       };
-    } else {
-      console.log('\n[Step 4b] 相关度<90%，使用智能体生成的数据');
-      // 回退到正常的导航员流程
-      return invokeAgent('navigator', topic);
     }
 
     console.log('\n=== 导航员智能体流程完成 ===');
