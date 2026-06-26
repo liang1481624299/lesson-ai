@@ -14,6 +14,7 @@ interface GraphNode {
   y?: number;
   fx?: number | null;
   fy?: number | null;
+  isMatch?: boolean;
 }
 
 interface GraphLink {
@@ -107,55 +108,55 @@ export const KnowledgeGraphPanorama: React.FC = () => {
   const displayData = useMemo(() => {
     if (!data) return null;
     if (!searchTerm.trim()) return data;
-    
+
     const term = searchTerm.toLowerCase();
     const matchingNodes = new Set<string>();
-    
+
     // 找到匹配的节点
     data.nodes.forEach(n => {
       if (n.label.toLowerCase().includes(term) || n.type.toLowerCase().includes(term)) {
         matchingNodes.add(n.id);
       }
     });
-    
+
     if (matchingNodes.size === 0) {
       return { nodes: [], links: [] };
     }
-    
+
     // 构建邻接表
     const adjacencyList = new Map<string, Set<string>>();
     const linkMap = new Map<string, GraphLink>();
-    
+
     data.links.forEach(l => {
       const sourceId = typeof l.source === 'string' ? l.source : (l.source as any)?.id;
       const targetId = typeof l.target === 'string' ? l.target : (l.target as any)?.id;
-      
+
       if (!adjacencyList.has(sourceId)) {
         adjacencyList.set(sourceId, new Set());
       }
       if (!adjacencyList.has(targetId)) {
         adjacencyList.set(targetId, new Set());
       }
-      
+
       adjacencyList.get(sourceId)!.add(targetId);
       adjacencyList.get(targetId)!.add(sourceId);
-      
+
       const linkKey = `${sourceId}-${targetId}`;
       linkMap.set(linkKey, l);
       linkMap.set(`${targetId}-${sourceId}`, l);
     });
-    
+
     // BFS 找到所有连通节点
     const visited = new Set<string>();
     const queue: string[] = Array.from(matchingNodes);
     const connectedNodes = new Set<string>(matchingNodes);
-    
+
     queue.forEach(nodeId => visited.add(nodeId));
-    
+
     while (queue.length > 0) {
       const current = queue.shift()!;
       const neighbors = adjacencyList.get(current);
-      
+
       if (neighbors) {
         neighbors.forEach(neighbor => {
           if (!visited.has(neighbor)) {
@@ -166,29 +167,32 @@ export const KnowledgeGraphPanorama: React.FC = () => {
         });
       }
     }
-    
-    // 收集连通的节点数据
+
+    // 收集连通的节点数据（标记匹配节点）
     const connectedNodeData: GraphNode[] = [];
     data.nodes.forEach(n => {
       if (connectedNodes.has(n.id)) {
-        connectedNodeData.push(n);
+        connectedNodeData.push({
+          ...n,
+          isMatch: matchingNodes.has(n.id),
+        });
       }
     });
-    
+
     // 收集连通节点之间的链接
     const connectedLinks: GraphLink[] = [];
     data.links.forEach(l => {
       const sourceId = typeof l.source === 'string' ? l.source : (l.source as any)?.id;
       const targetId = typeof l.target === 'string' ? l.target : (l.target as any)?.id;
-      
+
       if (connectedNodes.has(sourceId) && connectedNodes.has(targetId)) {
         connectedLinks.push(l);
       }
     });
-    
+
     return { nodes: connectedNodeData, links: connectedLinks };
   }, [data, searchTerm]);
-  
+
   const nodeMap = useMemo(() => new Map(displayData?.nodes.map(n => [n.id, n]) || []), [displayData]);
   const validLinks = useMemo(() => {
     if (!displayData) return [];
@@ -253,6 +257,34 @@ export const KnowledgeGraphPanorama: React.FC = () => {
     svg.selectAll('*').remove();
     svg.attr('width', graphWidth).attr('height', graphHeight);
 
+    // 注入搜索高亮 SVG 滤镜（金色脉冲光晕）
+    const defs = svg.append('defs');
+    const glowFilter = defs.append('filter')
+      .attr('id', 'glow')
+      .attr('x', '-50%').attr('y', '-50%')
+      .attr('width', '200%').attr('height', '200%');
+    const feBlur = glowFilter.append('feGaussianBlur')
+      .attr('in', 'SourceAlpha')
+      .attr('stdDeviation', '4')
+      .attr('result', 'blur');
+    feBlur.append('animate')
+      .attr('attributeName', 'stdDeviation')
+      .attr('values', '3;6;3')
+      .attr('dur', '2s')
+      .attr('repeatCount', 'indefinite');
+    glowFilter.append('feFlood')
+      .attr('flood-color', '#fbbf24')
+      .attr('flood-opacity', '0.7')
+      .attr('result', 'color');
+    glowFilter.append('feComposite')
+      .attr('in', 'color')
+      .attr('in2', 'blur')
+      .attr('operator', 'in')
+      .attr('result', 'glow');
+    const glowMerge = glowFilter.append('feMerge');
+    glowMerge.append('feMergeNode').attr('in', 'glow');
+    glowMerge.append('feMergeNode').attr('in', 'SourceGraphic');
+
     const nodeMapLocal = new Map(displayData.nodes.map(n => [n.id, n]));
     const processedLinks = validLinks.map(link => ({
       ...link,
@@ -271,7 +303,7 @@ export const KnowledgeGraphPanorama: React.FC = () => {
 
     zoomBehaviorRef.current = zoomBehavior;
     svg.call(zoomBehavior);
-    
+
     // 延迟设置初始缩放到10%，确保zoom行为已初始化
     setTimeout(() => {
       if (svgRef.current) {
@@ -345,13 +377,19 @@ export const KnowledgeGraphPanorama: React.FC = () => {
           })
       );
 
+    // 匹配节点：金色描边 + 脉冲光晕 + 放大；非匹配节点：半透明
+    const hasAnyMatch = displayData.nodes.some(n => n.isMatch !== undefined);
     node
       .append('circle')
-      .attr('r', d => nodeSizes[d.type] || nodeSizes.default)
+      .attr('r', d => {
+        const base = nodeSizes[d.type] || nodeSizes.default;
+        return d.isMatch ? base * 1.25 : base;
+      })
       .attr('fill', d => nodeColors[d.type] || nodeColors.default)
-      .attr('stroke', d => nodeColors[d.type] || nodeColors.default)
-      .attr('stroke-width', 3)
-      .style('filter', 'drop-shadow(0 2px 4px rgba(0,0,0,0.15))');
+      .attr('stroke', d => d.isMatch ? '#fbbf24' : (nodeColors[d.type] || nodeColors.default))
+      .attr('stroke-width', d => d.isMatch ? 5 : 3)
+      .style('filter', d => d.isMatch ? 'url(#glow)' : 'drop-shadow(0 2px 4px rgba(0,0,0,0.15))');
+    node.attr('opacity', d => (hasAnyMatch && !d.isMatch) ? 0.4 : 1);
 
     node
       .append('text')
@@ -373,8 +411,9 @@ export const KnowledgeGraphPanorama: React.FC = () => {
     node.on('click', (event, d) => {
       event.stopPropagation();
       setSelectedNode(d);
-      node.selectAll('circle:first-child').attr('stroke-width', 3);
-      d3.select(event.currentTarget).select('circle:first-child').attr('stroke-width', 5);
+      // 恢复所有节点的基础描边（保持匹配节点高亮）
+      node.selectAll('circle:first-child').attr('stroke-width', (nd: any) => nd.isMatch ? 5 : 3);
+      d3.select(event.currentTarget).select('circle:first-child').attr('stroke-width', 6);
     });
 
     g.on('click', () => setSelectedNode(null));
@@ -383,23 +422,57 @@ export const KnowledgeGraphPanorama: React.FC = () => {
       .force('link', d3.forceLink<GraphNode, GraphLink>(processedLinks).id(d => d.id).distance(200).strength(0.2))
       .force('charge', d3.forceManyBody().strength(-500))
       .force('center', d3.forceCenter(graphWidth / 2, graphHeight / 2))
-      .force('collision', d3.forceCollide().radius(30));
+      .force('collision', d3.forceCollide().radius(20))
+      .alphaDecay(0.05)
+      .velocityDecay(0.45)
+      .stop();  // 手动控制 tick，不自动运行
 
     simulationRef.current = simulation;
 
-    simulation.on('tick', () => {
+    // 分批手动 tick：每帧跑 20 次迭代，200 次共 10 帧 ≈ 160ms
+    const TOTAL_TICKS = 200;
+    const BATCH = 20;
+    let tickCount = 0;
+
+    function batchStep() {
+      const end = Math.min(tickCount + BATCH, TOTAL_TICKS);
+      while (tickCount < end) { simulation.tick(); tickCount++; }
+
       link
         .attr('x1', d => (d.source as any).x || 0)
         .attr('y1', d => (d.source as any).y || 0)
         .attr('x2', d => (d.target as any).x || 0)
         .attr('y2', d => (d.target as any).y || 0);
-
       linkLabel
         .attr('x', d => (((d.source as any).x || 0) + ((d.target as any).x || 0)) / 2)
         .attr('y', d => (((d.source as any).y || 0) + ((d.target as any).y || 0)) / 2);
-
       node.attr('transform', d => `translate(${d.x || 0},${d.y || 0})`);
-    });
+
+      if (tickCount < TOTAL_TICKS) {
+        requestAnimationFrame(batchStep);
+      } else if (displayData) {
+        // 布局稳定后，自动缩放聚焦到首个匹配节点
+        const hasMatches = displayData.nodes.some(n => n.isMatch);
+        if (hasMatches && zoomBehaviorRef.current && svgRef.current) {
+          const firstMatch = displayData.nodes.find(n => n.isMatch);
+          if (firstMatch && firstMatch.x != null && firstMatch.y != null) {
+            setTimeout(() => {
+              if (!zoomBehaviorRef.current || !svgRef.current) return;
+              const { width: gw, height: gh } = getGraphDimensions();
+              const t = d3.zoomIdentity
+                .translate(gw / 2, gh / 2)
+                .scale(0.4)
+                .translate(-firstMatch.x!, -firstMatch.y!);
+              d3.select(svgRef.current)
+                .transition()
+                .duration(800)
+                .call(zoomBehaviorRef.current.transform as any, t);
+            }, 500);
+          }
+        }
+      }
+    }
+    requestAnimationFrame(batchStep);
 }, [displayData, getGraphDimensions, validLinks]);
 
   // Schedule graph initialization after layout to avoid effect-time state churn.
@@ -467,7 +540,7 @@ export const KnowledgeGraphPanorama: React.FC = () => {
     if (!data) return 0;
     if (!searchTerm.trim()) return data.nodes.length;
     const term = searchTerm.toLowerCase();
-    return data.nodes.filter(n => 
+    return data.nodes.filter(n =>
       n.label.toLowerCase().includes(term) || n.type.toLowerCase().includes(term)
     ).length;
   }, [data, searchTerm]);
@@ -504,6 +577,9 @@ export const KnowledgeGraphPanorama: React.FC = () => {
           <span className="text-sm text-slate-500">
             {data && `${filteredNodesCount} / ${data.nodes.length} 个节点`}
           </span>
+          {searchTerm.trim() && filteredNodesCount > 0 && (
+            <span className="text-xs text-amber-600 font-medium">✦ 匹配节点已高亮</span>
+          )}
         </div>
         <div className="flex flex-wrap gap-2 mt-2">
           {Object.entries(typeLabels).slice(0, 10).map(([type, label]) => (
