@@ -85,9 +85,14 @@ def get_embedding(text: str) -> list[float]:
             payload = {"model": SILICONFLOW_MODEL, "input": text}
             resp = post(SILICONFLOW_EMBED_URL, json=payload, headers=headers, timeout=15)
             resp.raise_for_status()
-            return resp.json()["data"][0]["embedding"]
-        except Exception:
-            pass
+            emb = resp.json()["data"][0]["embedding"]
+            print(
+                f"[KG] embedding: provider=siliconflow model={SILICONFLOW_MODEL} dim={len(emb)}",
+                flush=True,
+            )
+            return emb
+        except Exception as e:
+            print(f"[KG] SiliconFlow embedding 失败，回退到智谱 AI：{e}", flush=True)
 
     # 回退到智谱 AI
     if not ZHIPUAI_API_KEY:
@@ -100,7 +105,9 @@ def get_embedding(text: str) -> list[float]:
     payload = {"model": ZHIPUAI_MODEL, "input": text}
     resp = post(ZHIPUAI_EMBED_URL, json=payload, headers=headers, timeout=30)
     resp.raise_for_status()
-    return resp.json()["data"][0]["embedding"]
+    emb = resp.json()["data"][0]["embedding"]
+    print(f"[KG] embedding: provider=zhipuai model={ZHIPUAI_MODEL} dim={len(emb)}", flush=True)
+    return emb
 
 
 def _node_label(props: dict) -> str:
@@ -149,12 +156,11 @@ def _format_relationship(row: dict, distance: float | None = None, hop: int | No
 
 def _execute_read(query: str, **params) -> list[dict]:
     """复用 neo4j_client 单例 driver，避免每次查询新建连接。"""
-    try:
-        from lib.neo4j_client import neo4j_conn
 
-        driver = neo4j_conn.get_driver()
-    except (ValueError, Exception):
-        # fallback：如果单例不可用，仍按原方式创建临时连接
+    def _fallback():
+        """回退：创建临时连接执行查询。"""
+        if not (NEO4J_URI and NEO4J_USER and NEO4J_PASSWORD):
+            raise ValueError("Neo4j 环境变量未完整配置，无法创建回退连接")
         tmp_driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
         try:
             with tmp_driver.session() as session:
@@ -163,9 +169,17 @@ def _execute_read(query: str, **params) -> list[dict]:
         finally:
             tmp_driver.close()
 
-    with driver.session() as session:
-        result = session.run(query, **params)
-        return [dict(r) for r in result]
+    try:
+        from lib.neo4j_client import neo4j_conn
+
+        driver = neo4j_conn.get_driver()
+        # 使用单例 driver 执行查询（若连接已失效，session() 会抛异常进入 fallback）
+        with driver.session() as session:
+            result = session.run(query, **params)
+            return [dict(r) for r in result]
+    except (ValueError, Exception) as e:
+        print(f"[KG] Neo4j 单例连接不可用，回退到临时连接：{e}", flush=True)
+        return _fallback()
 
 
 def _fetch_nodes_by_source_ids(source_ids: list[str]) -> list[dict]:
@@ -375,7 +389,13 @@ def query_knowledge_graph(queries: list[str], n_results: int = 5) -> list[dict]:
         list[dict]: 每条查询对应的 Neo4j 查询结果列表
     """
     client = PersistentClient(path=CHROMA_PERSIST_DIR)
-    col = client.get_collection(COLLECTION_KG)
+    try:
+        col = client.get_collection(COLLECTION_KG)
+    except Exception as e:
+        print(f"[KG] 获取 Chroma 集合失败: {e}", flush=True)
+        raise ValueError(
+            f"无法获取知识图谱集合 '{COLLECTION_KG}'，请检查 ChromaDB 是否已初始化。\n原始错误: {e}"
+        )
 
     results = []
 

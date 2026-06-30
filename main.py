@@ -2,7 +2,7 @@
 FastAPI 后端服务
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 from os import getenv
 import re
@@ -44,6 +44,7 @@ except ModuleNotFoundError:
         get_session_ttl_hours,
         get_user_auth_db_path,
         is_chroma_persistent,
+        is_demo_mode,
         is_neo4j_required,
     )
     from user_auth import UserAuthManager
@@ -52,6 +53,10 @@ except ModuleNotFoundError:
 load_dotenv()
 
 app = FastAPI(title="智谱清言 API 服务", version="1.0.0")
+
+# 启动期安全检查
+if is_demo_mode():
+    print("⚠️  警告：DEMO_MODE=true，所有认证检查已禁用！生产环境请勿使用！", flush=True)
 
 
 def get_api_key() -> str:
@@ -96,8 +101,16 @@ class ChromaKGConnection:
             print(f"Chroma 知识图谱数据库连接失败: {str(e)}")
             self.client = None
 
+    def _ensure_connected(self):
+        """若连接断开，尝试重新初始化（lazy reinit）。"""
+        if self.client is not None:
+            return
+        print("[ChromaKG] 尝试重新连接...", flush=True)
+        self._initialize()
+
     def get_or_create_collection(self, collection_name):
         """获取或创建集合"""
+        self._ensure_connected()
         if not self.client:
             raise ValueError("Chroma 知识图谱客户端未初始化")
 
@@ -139,8 +152,16 @@ class ChromaResourceConnection:
             print(f"Chroma 资源查询数据库连接失败: {str(e)}")
             self.client = None
 
+    def _ensure_connected(self):
+        """若连接断开，尝试重新初始化（lazy reinit）。"""
+        if self.client is not None:
+            return
+        print("[ChromaRes] 尝试重新连接...", flush=True)
+        self._initialize()
+
     def get_or_create_collection(self, collection_name):
         """获取或创建集合"""
+        self._ensure_connected()
         if not self.client:
             raise ValueError("Chroma 资源查询客户端未初始化")
 
@@ -180,8 +201,10 @@ class MongoDBConnection:
             mongo_uri = getenv("MONGODB_URI", "mongodb://localhost:27017")
             db_name = getenv("MONGODB_DB", "prep_system")
 
-            # 创建客户端
-            self.client = MongoClient(mongo_uri)
+            # 创建客户端（带短超时，避免启动卡住）
+            self.client = MongoClient(mongo_uri, serverSelectionTimeoutMS=3000)
+            # 验证连接（MongoClient 是 lazy 的，需要 ping 才真正连接）
+            self.client.admin.command("ping")
             # 获取数据库
             self.db = self.client[db_name]
             # 获取集合
@@ -190,21 +213,31 @@ class MongoDBConnection:
 
             print(f"MongoDB 数据库连接成功（数据库: {db_name}）")
         except Exception as e:
-            print(f"MongoDB 数据库连接失败: {str(e)}")
+            print(f"⚠️  MongoDB 数据库连接失败: {str(e)}")
+            print("   Plans/Cases API 将不可用，但服务将继续运行", flush=True)
             # 即使连接失败，也不阻止服务启动
             self.client = None
             self.db = None
             self.plans_collection = None
             self.cases_collection = None
 
+    def _ensure_connected(self):
+        """若连接已断开，尝试重新初始化（lazy reinit）。"""
+        if self.client is not None:
+            return
+        print("[MongoDB] 尝试重新连接...", flush=True)
+        self._initialize()
+
     def get_plans_collection(self):
         """获取备课方案集合"""
+        self._ensure_connected()
         if not self.plans_collection:
             raise ValueError("MongoDB 客户端未初始化")
         return self.plans_collection
 
     def get_cases_collection(self):
         """获取教学案例集合"""
+        self._ensure_connected()
         if not self.cases_collection:
             raise ValueError("MongoDB 客户端未初始化")
         return self.cases_collection
@@ -326,10 +359,18 @@ class ChatRequest(BaseModel):
 
 
 def generate_stream(message: str, model: str = "glm-4"):
-    """生成流式响应"""
+    """生成流式响应（含 SSE 心跳保活，防止前端超时）"""
+    import time as _time
+
+    # 立即发送确认，让前端知道连接已建立
+    yield ": connected\n\n"
+
+    _last_heartbeat = _time.time()
+    _heartbeat_interval = 8  # 每 8 秒发送心跳，远低于前端 30s 超时
+
     try:
         api_key = get_api_key()
-        client = ZhipuAI(api_key=api_key, timeout=10.0)
+        client = ZhipuAI(api_key=api_key, timeout=120.0)
 
         response = client.chat.completions.create(
             model=model,
@@ -338,14 +379,21 @@ def generate_stream(message: str, model: str = "glm-4"):
         )
 
         for chunk in response:
+            now = _time.time()
+            if now - _last_heartbeat >= _heartbeat_interval:
+                yield ": heartbeat\n\n"
+                _last_heartbeat = now
+
             if chunk.choices[0].delta.content:
                 content = chunk.choices[0].delta.content
                 yield f"data: {content}\n\n"
+                _last_heartbeat = _time.time()  # 有实际内容时重置心跳计时
 
         yield "data: [DONE]\n\n"
 
     except Exception as e:
-        yield f"data: [ERROR] {str(e)}\n\n"
+        print(f"[SSE] 流式响应异常: {e}", flush=True)
+        yield "data: [ERROR] 服务内部错误，请稍后重试\n\n"
 
 
 # Neo4j 数据库操作接口
@@ -354,6 +402,21 @@ class CreateNodeRequest(BaseModel):
 
     label: str
     properties: dict
+
+
+def _validate_cypher_identifier(value: str, field_name: str) -> str:
+    """校验 Cypher 标识符（label / relationship_type），防止注入。
+
+    仅允许字母、数字、下划线，且必须以字母或下划线开头。
+    """
+    import re as _re
+
+    if not _re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", value):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{field_name} 包含非法字符，仅允许字母、数字和下划线",
+        )
+    return value
 
 
 def _get_neo4j_driver():
@@ -365,16 +428,20 @@ def _get_neo4j_driver():
 
 
 @app.post("/api/neo4j/create-node")
-async def create_node(request: CreateNodeRequest):
+async def create_node(request: CreateNodeRequest, session_id: str = None):
     """
     创建 Neo4j 节点
 
     Args:
         request: 创建节点请求
+        session_id: session ID（验证）
     """
+    if not session_id or not auth_manager.validate_session(session_id).get("valid"):
+        raise HTTPException(status_code=401, detail="未登录或 session 已过期")
+    _validate_cypher_identifier(request.label, "label")
     try:
         with _get_neo4j_driver().session() as session:
-            query = f"CREATE (n:{request.label}) SET n = $properties RETURN n"
+            query = f"CREATE (n:`{request.label}`) SET n = $properties RETURN n"
             result = session.run(query, properties=request.properties)
             node = result.single()
             return {"success": True, "node": dict(node["n"])}
@@ -383,17 +450,22 @@ async def create_node(request: CreateNodeRequest):
 
 
 @app.get("/api/neo4j/get-nodes")
-async def get_nodes(label: str = None):
+async def get_nodes(label: str = None, session_id: str = None):
     """
     获取 Neo4j 节点
 
     Args:
         label: 节点标签（可选）
+        session_id: session ID（验证）
     """
+    if not session_id or not auth_manager.validate_session(session_id).get("valid"):
+        raise HTTPException(status_code=401, detail="未登录或 session 已过期")
+    if label:
+        _validate_cypher_identifier(label, "label")
     try:
         with _get_neo4j_driver().session() as session:
             if label:
-                query = f"MATCH (n:{label}) RETURN n"
+                query = f"MATCH (n:`{label}`) RETURN n"
             else:
                 query = "MATCH (n) RETURN n"
             result = session.run(query)
@@ -411,6 +483,7 @@ async def create_relationship(
     end_property: dict,
     relationship_type: str,
     rel_properties: dict = None,
+    session_id: str = None,
 ):
     """
     创建 Neo4j 关系
@@ -422,7 +495,13 @@ async def create_relationship(
         end_property: 结束节点属性（用于匹配）
         relationship_type: 关系类型
         rel_properties: 关系属性（可选）
+        session_id: session ID（验证）
     """
+    if not session_id or not auth_manager.validate_session(session_id).get("valid"):
+        raise HTTPException(status_code=401, detail="未登录或 session 已过期")
+    _validate_cypher_identifier(start_label, "start_label")
+    _validate_cypher_identifier(end_label, "end_label")
+    _validate_cypher_identifier(relationship_type, "relationship_type")
     try:
         with _get_neo4j_driver().session() as session:
             # 构建查询
@@ -430,9 +509,9 @@ async def create_relationship(
             end_match = " AND ".join([f"e.{k} = ${k}_end" for k in end_property.keys()])
 
             query = f"""
-            MATCH (s:{start_label}) WHERE {start_match}
-            MATCH (e:{end_label}) WHERE {end_match}
-            CREATE (s)-[r:{relationship_type}]->(e)
+            MATCH (s:`{start_label}`) WHERE {start_match}
+            MATCH (e:`{end_label}`) WHERE {end_match}
+            CREATE (s)-[r:`{relationship_type}`]->(e)
             """
 
             if rel_properties:
@@ -473,7 +552,7 @@ async def chat(request: ChatRequest):
         # 同步模式
         try:
             api_key = get_api_key()
-            client = ZhipuAI(api_key=api_key, timeout=10.0)
+            client = ZhipuAI(api_key=api_key, timeout=120.0)
 
             response = client.chat.completions.create(
                 model=request.model,
@@ -1213,7 +1292,7 @@ async def query_national_resources(request: NationalResourceQueryRequest):
 [{{"name":"", "description":""}}]
 """
 
-                client = ZhipuAI(api_key=get_api_key())
+                client = ZhipuAI(api_key=get_api_key(), timeout=120.0)
                 res = client.chat.completions.create(
                     model="glm-4",
                     messages=[{"role": "user", "content": prompt}],
@@ -1385,8 +1464,8 @@ async def create_prep_plan(request: PrepPlanRequest, session_id: str = None):
             "content": request.content,
             "user_id": request.user_id,
             "current_step": request.current_step,
-            "created_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow(),
+            "created_at": datetime.now(tz=timezone.utc),
+            "updated_at": datetime.now(tz=timezone.utc),
         }
 
         # 插入到 MongoDB
@@ -1547,7 +1626,7 @@ async def update_prep_plan(plan_id: str, request: PrepPlanUpdateRequest, session
             update_data["content"] = request.content
         if request.current_step is not None:
             update_data["current_step"] = request.current_step
-        update_data["updated_at"] = datetime.utcnow()
+        update_data["updated_at"] = datetime.now(tz=timezone.utc)
 
         # 更新备课方案
         collection.update_one({"_id": ObjectId(plan_id)}, {"$set": update_data})
@@ -1737,8 +1816,8 @@ async def create_teaching_case(request: TeachingCaseRequest, session_id: str = N
             "subjects": request.subjects,
             "content": request.content,
             "author": request.author,
-            "createdAt": datetime.utcnow().isoformat(),
-            "updatedAt": datetime.utcnow().isoformat(),
+            "createdAt": datetime.now(tz=timezone.utc).isoformat(),
+            "updatedAt": datetime.now(tz=timezone.utc).isoformat(),
             "views": 0,
             "likes": 0,
             "comments": [],
@@ -1798,7 +1877,7 @@ async def update_teaching_case(
         if request.content is not None:
             update_data["content"] = request.content
 
-        update_data["updatedAt"] = datetime.utcnow().isoformat()
+        update_data["updatedAt"] = datetime.now(tz=timezone.utc).isoformat()
 
         # 更新案例
         collection.update_one({"id": case_id}, {"$set": update_data})
@@ -1874,10 +1953,10 @@ async def add_comment(case_id: str, request: CommentRequest):
 
         # 创建评论
         comment = {
-            "id": f"c{int(datetime.utcnow().timestamp() * 1000)}",
+            "id": f"c{int(datetime.now(tz=timezone.utc).timestamp() * 1000)}",
             "author": request.author,
             "content": request.content,
-            "createdAt": datetime.utcnow().isoformat(),
+            "createdAt": datetime.now(tz=timezone.utc).isoformat(),
         }
 
         # 添加评论
