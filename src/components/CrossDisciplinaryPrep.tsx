@@ -278,9 +278,9 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
       // 对navigator使用带知识图谱查询的流程
       let response: any;
       if (agentId === 'navigator') {
-        response = await invokeNavigatorWithKG(topic);
+        response = await invokeNavigatorWithKG(topic, abortController.signal);
       } else {
-        response = await invokeAgent(agentId as AgentType, topic, context);
+        response = await invokeAgent(agentId as AgentType, topic, context, undefined, abortController.signal);
       }
 
       if (!response.success) {
@@ -324,13 +324,9 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
         // 记录错误状态，用于 UI 展示
         setAgentErrors(prev => ({ ...prev, [agentId]: errorMsg }));
       }
-      // 只有当前控制器仍然生效时才重置 loading，防止新请求被旧请求错误重置
-      if (abortControllerRef.current === abortController) {
-        setIsProcessing(false);
-      }
+      // isProcessing 统一由 finally 重置，此处不再重复设置
     } finally {
-      // 只有当当前控制器与我们创建的控制器相同时才设置isProcessing为false
-      // 这样可以确保在重新开始备课时不会覆盖新的状态
+      // 只有当当前控制器与我们创建的控制器相同时才重置状态
       if (abortControllerRef.current === abortController) {
         setIsProcessing(false);
         abortControllerRef.current = null;
@@ -355,7 +351,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
 
       try {
         // 使用新的agentService
-        const response = await invokeAgent('collaboratorChat', topic, agentOutputs.designer, fb);
+        const response = await invokeAgent('collaboratorChat', topic, agentOutputs.designer, fb, abortController.signal);
         const replyContent = response.success ? (response.data || DEFAULT_REPLIES.collaborator) : DEFAULT_REPLIES.collaborator;
 
         const reply: AgentMessage = {
@@ -379,16 +375,10 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
           };
           setCollaboratorMessages(prev => [...prev, reply]);
         }
-        // 只有当前控制器仍然生效时才重置 loading
-        if (abortControllerRef.current === abortController) {
-          setIsProcessing(false);
-        }
+        // isProcessing 统一由 finally 重置
       } finally {
-        // 只有当当前控制器与我们创建的控制器相同时才设置isProcessing为false
+        // 只有当当前控制器与我们创建的控制器相同时才重置状态
         if (abortControllerRef.current === abortController) {
-          if (agentId !== 'collaborator') {
-            setFeedback({ ...feedback, [agentId]: '' });
-          }
           setIsProcessing(false);
           abortControllerRef.current = null;
         }

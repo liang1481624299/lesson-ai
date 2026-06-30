@@ -16,7 +16,8 @@ export const invokeAgent = async (
   agentType: AgentType,
   topic: string,
   context?: any,
-  userMessage?: string
+  userMessage?: string,
+  signal?: AbortSignal
 ): Promise<AgentResponse> => {
   try {
     // 获取智能体提示词
@@ -32,7 +33,7 @@ export const invokeAgent = async (
         role: 'user',
         content: prompt
       }
-    ]);
+    ], signal);
 
     // 尝试解析JSON响应
     let parsedData: any;
@@ -49,7 +50,10 @@ export const invokeAgent = async (
       data: parsedData
     };
   } catch (error: any) {
-    console.error(`调用${agentType}智能体失败:`, error);
+    // AbortError 是正常的取消行为，不记录为错误
+    if (error.name !== 'AbortError') {
+      console.error(`调用${agentType}智能体失败:`, error);
+    }
     return {
       success: false,
       error: error.message || '未知错误'
@@ -59,7 +63,8 @@ export const invokeAgent = async (
 
 // 调用导航员智能体（带知识图谱查询流程）
 export const invokeNavigatorWithKG = async (
-  topic: string
+  topic: string,
+  signal?: AbortSignal
 ): Promise<AgentResponse> => {
   try {
     console.log('=== 导航员智能体流程开始 ===');
@@ -70,7 +75,7 @@ export const invokeNavigatorWithKG = async (
     const firstPrompt = getAgentPrompt('chroma1', topic);
     const firstResponse = await callLLM('glm-4', [
       { role: 'user', content: firstPrompt }
-    ]);
+    ], signal);
 
     let firstData: any = {};
     try {
@@ -97,14 +102,21 @@ export const invokeNavigatorWithKG = async (
     const aiSubjectConnections = firstData.subjectConnections || [];
     const aiTopicNode = firstData.topicNode || [];
 
-    // Step 2: 调用知识图谱查询接口
+    // Step 2: 调用知识图谱查询接口（失败时直接降级到纯 LLM 模式）
     console.log('\n[Step 2] 查询知识图谱数据库...');
-    const kgResult = await invokeChromaQuery(questions, 5);
-    console.log(`查询到 ${kgResult.nodes.length} 个节点, ${kgResult.links.length} 条关系`);
+    let kgResult: { nodes: any[]; links: any[] };
+    try {
+      kgResult = await invokeChromaQuery(questions, 5, signal);
+      console.log(`查询到 ${kgResult.nodes.length} 个节点, ${kgResult.links.length} 条关系`);
+    } catch (kgError: any) {
+      // KG 查询异常（网络错误等），直接降级
+      console.warn('知识图谱查询异常，降级到纯 LLM 模式:', kgError.message);
+      return invokeAgent('navigator', topic, undefined, undefined, signal);
+    }
 
     if (kgResult.nodes.length === 0) {
       console.log('知识图谱无数据，回退到正常流程');
-      return invokeAgent('navigator', topic);
+      return invokeAgent('navigator', topic, undefined, undefined, signal);
     }
 
     // Step 3: 直接使用 KG 数据（跳过相关度检查 — 比赛演示方案 C）
@@ -204,37 +216,61 @@ export const invokeNavigatorWithKG = async (
       data: finalOutput
     };
   } catch (error: any) {
-    console.error('导航员智能体流程失败:', error);
+    // AbortError 是正常的取消行为，不记录为错误
+    if (error.name !== 'AbortError') {
+      console.error('导航员智能体流程失败:', error);
+    }
     // 失败时回退到正常流程
-    return invokeAgent('navigator', topic);
+    return invokeAgent('navigator', topic, undefined, undefined, signal);
   }
 };
 
-// 保存备课方案
+// 保存备课方案（30秒超时）
 export const savePrepPlan = async (
   planData: any,
-  sessionId: string
+  sessionId: string,
+  signal?: AbortSignal
 ): Promise<{ success: boolean; planId?: string; message?: string }> => {
   try {
-    const response = await fetch(`/api/plans?session_id=${sessionId}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(planData),
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
 
-    if (!response.ok) {
-      throw new Error('保存失败');
+    // 联动外部 signal
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort();
+      } else {
+        signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
     }
 
-    const result = await response.json();
-    return {
-      success: result.success || false,
-      planId: result.planId,
-      message: result.message
-    };
+    try {
+      const response = await fetch(`/api/plans?session_id=${sessionId}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(planData),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new Error('保存失败');
+      }
+
+      const result = await response.json();
+      return {
+        success: result.success || false,
+        planId: result.planId,
+        message: result.message
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
   } catch (error: any) {
+    if (error.name === 'AbortError') {
+      return { success: false, message: '保存超时，请稍后重试' };
+    }
     console.error('保存备课方案失败:', error);
     return {
       success: false,
@@ -243,31 +279,52 @@ export const savePrepPlan = async (
   }
 };
 
-// 更新备课方案
+// 更新备课方案（30秒超时）
 export const updatePrepPlan = async (
   planId: string,
   planData: any,
-  sessionId: string
+  sessionId: string,
+  signal?: AbortSignal
 ): Promise<{ planId?: string; success: boolean; message?: string }> => {
   try {
-    const response = await fetch(`/api/plans/${planId}?session_id=${sessionId}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(planData),
-    });
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
 
-    if (!response.ok) {
-      throw new Error('更新失败');
+    // 联动外部 signal
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort();
+      } else {
+        signal.addEventListener('abort', () => controller.abort(), { once: true });
+      }
     }
 
-    const result = await response.json();
-    return {
-      success: result.success || false,
-      message: result.message
-    };
+    try {
+      const response = await fetch(`/api/plans/${planId}?session_id=${sessionId}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(planData),
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new Error('更新失败');
+      }
+
+      const result = await response.json();
+      return {
+        success: result.success || false,
+        message: result.message
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
   } catch (error: any) {
+    if (error.name === 'AbortError') {
+      return { success: false, message: '更新超时，请稍后重试' };
+    }
     console.error('更新备课方案失败:', error);
     return {
       success: false,
