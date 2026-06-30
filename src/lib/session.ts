@@ -90,18 +90,31 @@ export const clearSession = (): void => {
 };
 
 /**
- * 验证会话是否有效
+ * 验证会话是否有效（10秒超时）
  */
 export const validateSession = async (sessionId: string): Promise<boolean> => {
   try {
-    const response = await fetch(`/api/auth/validate?session_id=${sessionId}`);
-    if (!response.ok) {
-      return false;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(`/api/auth/validate?session_id=${sessionId}`, {
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        return false;
+      }
+      const data = await response.json();
+      return data.valid === true;
+    } finally {
+      clearTimeout(timeoutId);
     }
-    const data = await response.json();
-    return data.valid === true;
-  } catch (error) {
-    console.error('会话验证失败:', error);
+  } catch (error: any) {
+    // 超时或网络错误，不要阻塞 UI
+    if (error.name === 'AbortError') {
+      console.warn('会话验证超时');
+    } else {
+      console.error('会话验证失败:', error);
+    }
     return false;
   }
 };
@@ -212,7 +225,7 @@ export const logoutUser = async (sessionId: string): Promise<boolean> => {
         'Content-Type': 'application/json',
       },
     });
-    
+
     if (response.ok) {
       clearSession();
       return true;

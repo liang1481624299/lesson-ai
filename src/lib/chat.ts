@@ -38,10 +38,18 @@ const extractCodeBlock = extractJsonFromResponse;
 // 带超时的 fetch 封装
 const fetchWithTimeout = async (url: string, options: RequestInit, timeoutMs: number = 30000): Promise<Response> => {
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+
   // 如果调用方已传入 signal，联动取消
   if (options.signal) {
-    options.signal.addEventListener('abort', () => controller.abort());
+    // 如果外部 signal 已经 aborted，立即传播
+    if (options.signal.aborted) {
+      controller.abort();
+    } else {
+      options.signal.addEventListener('abort', onExternalAbort);
+    }
   }
+
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url, { ...options, signal: controller.signal });
@@ -57,11 +65,15 @@ const fetchWithTimeout = async (url: string, options: RequestInit, timeoutMs: nu
     throw error;
   } finally {
     clearTimeout(timeoutId);
+    // 清理外部 signal 监听器，防止内存泄漏
+    if (options.signal && !options.signal.aborted) {
+      options.signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 };
 
-// 调用大模型API（30秒超时）
-export const callLLM = async (model: string, messages: LLMRequest['messages']): Promise<string> => {
+// 调用大模型API（30秒超时，支持外部取消）
+export const callLLM = async (model: string, messages: LLMRequest['messages'], signal?: AbortSignal): Promise<string> => {
   const prompt = messages
     .map(({ role, content }) => `${role.toUpperCase()}: ${content}`)
     .join('\n\n');
@@ -84,7 +96,8 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
         model,
         stream: false,
       }),
-    });
+      signal,
+    }, 120000);  // LLM 调用 120s 超时（配合后端 SSE 心跳保活）
 
     console.log('API响应状态:', response.status, response.statusText);
 
@@ -116,13 +129,14 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
   }
 };
 
-// 调用国平台资源查询接口
+// 调用国平台资源查询接口（30秒超时，支持外部取消）
 export const queryNationalResources = async (
   topic: string,
-  nResults: number = 5
+  nResults: number = 5,
+  signal?: AbortSignal
 ): Promise<{ 国平台资源: Array<{ name: string; url: string; description: string; type: string }>; 其他科普资源: Array<{ name: string; url: string; description: string; type: string }> }> => {
   try {
-    const response = await fetch('/api/resource/query-national-resources', {
+    const response = await fetchWithTimeout('/api/resource/query-national-resources', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -131,7 +145,8 @@ export const queryNationalResources = async (
         topic,
         n_results: nResults,
       }),
-    });
+      signal,
+    }, 30000);
 
     if (!response.ok) {
       throw new Error(`资源查询失败: ${response.status}`);
@@ -139,16 +154,21 @@ export const queryNationalResources = async (
 
     const data = await response.json();
     return data.resources || { 国平台资源: [], 其他科普资源: [] };
-  } catch (error) {
+  } catch (error: any) {
+    // 忽略 abort 错误
+    if (error.name === 'AbortError') {
+      return { 国平台资源: [], 其他科普资源: [] };
+    }
     console.error('国平台资源查询接口调用失败:', error);
     return { 国平台资源: [], 其他科普资源: [] };
   }
 };
 
-// 调用知识图谱查询接口（15秒超时）
+// 调用知识图谱查询接口（30秒超时，支持外部取消）
 export const invokeChromaQuery = async (
   queries: string[],
-  nResults: number = 5
+  nResults: number = 5,
+  signal?: AbortSignal
 ): Promise<{ nodes: any[]; links: any[] }> => {
   try {
     const response = await fetchWithTimeout(KG_QUERY_URL, {
@@ -160,7 +180,8 @@ export const invokeChromaQuery = async (
         queries,
         n_results: nResults,
       }),
-    }, 15000);
+      signal,
+    }, 30000);
 
     if (!response.ok) {
       throw new Error(`知识图谱查询失败: ${response.status}`);
@@ -171,7 +192,11 @@ export const invokeChromaQuery = async (
       nodes: data.nodes || [],
       links: data.links || [],
     };
-  } catch (error) {
+  } catch (error: any) {
+    // 忽略 abort 错误
+    if (error.name === 'AbortError') {
+      return { nodes: [], links: [] };
+    }
     console.error('知识图谱查询接口调用失败:', error);
     return { nodes: [], links: [] };
   }
