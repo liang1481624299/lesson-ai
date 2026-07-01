@@ -16,11 +16,12 @@ import {
   RotateCcw,
   Lightbulb,
   BookOpen,
-  Target,
   Award,
   ArrowRight,
   Loader2,
   Save,
+  GraduationCap,
+  Sprout,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { KnowledgeGraph as KnowledgeGraphComponent } from './KnowledgeGraph';
@@ -87,7 +88,7 @@ const extractAndFixJson = (content: string): any | null => {
 // 智能体提示词模板现在由agentService处理
 // 默认回复模板现在由agentService处理
 
-// 从localStorage加载状态
+// 从localStorage加载状态（带 TTL 过期机制）
 type PrepState = {
   currentStep: PrepStep;
   topic: string;
@@ -97,29 +98,45 @@ type PrepState = {
   finalDesign: TeachingDesign | null;
 };
 
+const PREP_STATE_KEY = 'crossDisciplinaryPrepState';
+const PREP_STATE_TTL = 2 * 60 * 60 * 1000; // 2 小时过期
+
 const loadState = (): PrepState => {
   try {
-    const savedState = localStorage.getItem('crossDisciplinaryPrepState');
-    if (savedState) {
-      return JSON.parse(savedState);
+    const savedRaw = localStorage.getItem(PREP_STATE_KEY);
+    if (savedRaw) {
+      const saved = JSON.parse(savedRaw);
+      // 检查 TTL：如果保存时间超过 2 小时则自动清除
+      if (saved._savedAt && Date.now() - saved._savedAt > PREP_STATE_TTL) {
+        console.log('备课状态已过期（超过 2 小时），自动清除');
+        localStorage.removeItem(PREP_STATE_KEY);
+        return getDefaultState();
+      }
+      const { _savedAt, ...state } = saved;
+      return state as PrepState;
     }
   } catch (error) {
     console.error('Failed to load state from localStorage:', error);
   }
-  return {
-    currentStep: 'start',
-    topic: '',
-    agentOutputs: {},
-    feedback: {},
-    collaboratorMessages: [],
-    finalDesign: null,
-  };
+  return getDefaultState();
 };
 
-// 保存状态到localStorage
+const getDefaultState = (): PrepState => ({
+  currentStep: 'start',
+  topic: '',
+  agentOutputs: {},
+  feedback: {},
+  collaboratorMessages: [],
+  finalDesign: null,
+});
+
+// 保存状态到localStorage（附带时间戳）
 const saveState = (state: PrepState) => {
   try {
-    localStorage.setItem('crossDisciplinaryPrepState', JSON.stringify(state));
+    localStorage.setItem(PREP_STATE_KEY, JSON.stringify({
+      ...state,
+      _savedAt: Date.now(),
+    }));
   } catch (error) {
     console.error('Failed to save state to localStorage:', error);
   }
@@ -137,6 +154,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
   const [collaboratorMessages, setCollaboratorMessages] = useState<AgentMessage[]>(loadState().collaboratorMessages);
   const [collaboratorInput, setCollaboratorInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [agentErrors, setAgentErrors] = useState<Record<string, string>>({});
   const [finalDesign, setFinalDesign] = useState<TeachingDesign | null>(loadState().finalDesign);
   const [isSaving, setIsSaving] = useState(false);
   const [planId, setPlanId] = useState<string | undefined>(prepPlanId);
@@ -211,6 +229,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
     setCurrentStep('start');
     setTopic('');
     setAgentOutputs({});
+    setAgentErrors({});
     setFeedback({});
     setCollaboratorMessages([]);
     setCollaboratorInput('');
@@ -259,9 +278,9 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
       // 对navigator使用带知识图谱查询的流程
       let response: any;
       if (agentId === 'navigator') {
-        response = await invokeNavigatorWithKG(topic);
+        response = await invokeNavigatorWithKG(topic, abortController.signal);
       } else {
-        response = await invokeAgent(agentId as AgentType, topic, context);
+        response = await invokeAgent(agentId as AgentType, topic, context, undefined, abortController.signal);
       }
 
       if (!response.success) {
@@ -294,15 +313,20 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
       }
 
       setAgentOutputs(prev => ({ ...prev, [agentId]: output }));
+      // 成功时清除该智能体的错误状态
+      setAgentErrors(prev => { const next = { ...prev }; delete next[agentId]; return next; });
     } catch (error) {
       // 忽略由于取消请求导致的错误
       if (error instanceof Error && error.name !== 'AbortError') {
         console.error('API调用失败:', error);
-        toast.error('智能体分析失败，请稍后重试');
+        const errorMsg = error.message || '服务暂时不可用，请稍后重试';
+        toast.error('智能体分析失败：' + errorMsg);
+        // 记录错误状态，用于 UI 展示
+        setAgentErrors(prev => ({ ...prev, [agentId]: errorMsg }));
       }
+      // isProcessing 统一由 finally 重置，此处不再重复设置
     } finally {
-      // 只有当当前控制器与我们创建的控制器相同时才设置isProcessing为false
-      // 这样可以确保在重新开始备课时不会覆盖新的状态
+      // 只有当当前控制器与我们创建的控制器相同时才重置状态
       if (abortControllerRef.current === abortController) {
         setIsProcessing(false);
         abortControllerRef.current = null;
@@ -327,7 +351,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
 
       try {
         // 使用新的agentService
-        const response = await invokeAgent('collaboratorChat', topic, agentOutputs.designer, fb);
+        const response = await invokeAgent('collaboratorChat', topic, agentOutputs.designer, fb, abortController.signal);
         const replyContent = response.success ? (response.data || DEFAULT_REPLIES.collaborator) : DEFAULT_REPLIES.collaborator;
 
         const reply: AgentMessage = {
@@ -351,12 +375,10 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
           };
           setCollaboratorMessages(prev => [...prev, reply]);
         }
+        // isProcessing 统一由 finally 重置
       } finally {
-        // 只有当当前控制器与我们创建的控制器相同时才设置isProcessing为false
+        // 只有当当前控制器与我们创建的控制器相同时才重置状态
         if (abortControllerRef.current === abortController) {
-          if (agentId !== 'collaborator') {
-            setFeedback({ ...feedback, [agentId]: '' });
-          }
           setIsProcessing(false);
           abortControllerRef.current = null;
         }
@@ -584,7 +606,32 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
   // 渲染智识导航员
   const renderNavigator = () => {
     const output = agentOutputs.navigator;
+    const error = agentErrors['navigator'];
     if (!output) {
+      // 错误状态：显示错误信息和重试按钮
+      if (error) {
+        return (
+          <Card className="py-12 text-center border-red-200 bg-red-50">
+            <CardContent>
+              <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Compass className="w-6 h-6 text-red-500" />
+              </div>
+              <h3 className="text-lg font-medium text-red-800 mb-2">智识导航员分析失败</h3>
+              <p className="text-sm text-red-600 mb-4 max-w-md mx-auto">{error}</p>
+              <Button
+                variant="outline"
+                onClick={() => simulateAgentOutput('navigator')}
+                disabled={isProcessing}
+                className="border-red-300 text-red-700 hover:bg-red-100"
+              >
+                <RotateCcw className="w-4 h-4 mr-2" />
+                重新分析
+              </Button>
+            </CardContent>
+          </Card>
+        );
+      }
+      // 加载状态
       return (
         <Card className="py-12 text-center">
           <CardContent>
@@ -612,26 +659,55 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
           <CardContent className="space-y-6">
             {/* 驱动性问题 */}
             <div>
-              <h4 className="font-medium mb-2 flex items-center gap-2">
-                <Target className="w-4 h-4 text-blue-500" />
-                驱动性问题
-              </h4>
-              <div className="bg-blue-50 p-4 rounded-lg">
-                <p className="text-lg font-medium text-blue-800">{output.drivingQuestion}</p>
+              <div className="bg-gradient-to-r from-blue-50 to-indigo-50 p-5 rounded-xl border-l-4 border-blue-500">
+                <div className="flex items-start gap-3">
+                  <Lightbulb className="w-6 h-6 text-blue-500 mt-0.5 flex-shrink-0" />
+                  <div>
+                    <p className="text-xs text-blue-600 mb-1 font-medium">驱动性问题</p>
+                    <p className="text-lg font-medium text-blue-900 leading-relaxed">{output.drivingQuestion}</p>
+                  </div>
+                </div>
               </div>
             </div>
 
+            {/* 关键概念 */}
+            {output.keyConcepts && output.keyConcepts.length > 0 && (
+              <div>
+                <h4 className="font-medium mb-2 flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 text-blue-500" />
+                  关键概念
+                </h4>
+                <div className="flex flex-wrap gap-2">
+                  {output.keyConcepts.map((concept: string, i: number) => (
+                    <Badge key={i} variant="secondary" className="text-sm px-3 py-1">
+                      {concept}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* 学段建议 */}
             <div>
-              <h4 className="font-medium mb-2">学段梯度建议</h4>
+              <h4 className="font-medium mb-2 flex items-center gap-2">
+                <GraduationCap className="w-4 h-4 text-blue-500" />
+                学段梯度建议
+              </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                {Object.entries(output.gradeSuggestions).map(([grade, suggestion]) => (
-                  <Card key={grade}>
-                    <CardHeader className="pb-2">
+                {[
+                  { grade: '小学', color: 'green', icon: Sprout, borderColor: 'border-t-green-400', iconColor: 'text-green-500', bgColor: 'bg-green-50' },
+                  { grade: '初中', color: 'blue', icon: BookOpen, borderColor: 'border-t-blue-400', iconColor: 'text-blue-500', bgColor: 'bg-blue-50' },
+                  { grade: '高中', color: 'purple', icon: GraduationCap, borderColor: 'border-t-purple-400', iconColor: 'text-purple-500', bgColor: 'bg-purple-50' },
+                ].filter(({ grade }) => output.gradeSuggestions[grade]).map(({ grade, icon: Icon, borderColor, iconColor, bgColor }) => (
+                  <Card key={grade} className={`${borderColor} border-t-2`}>
+                    <CardHeader className="pb-2 flex flex-row items-center gap-2">
+                      <div className={`w-8 h-8 ${bgColor} rounded-lg flex items-center justify-center`}>
+                        <Icon className={`w-4 h-4 ${iconColor}`} />
+                      </div>
                       <CardTitle className="text-base">{grade}</CardTitle>
                     </CardHeader>
                     <CardContent>
-                      <p className="text-sm text-slate-600">{suggestion as string}</p>
+                      <p className="text-sm text-slate-600 leading-relaxed">{output.gradeSuggestions[grade] as string}</p>
                     </CardContent>
                   </Card>
                 ))}
@@ -701,7 +777,30 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
   // 渲染课程设计师
   const renderDesigner = () => {
     const output = agentOutputs.designer;
+    const error = agentErrors['designer'];
     if (!output) {
+      if (error) {
+        return (
+          <Card className="py-12 text-center border-red-200 bg-red-50">
+            <CardContent>
+              <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Palette className="w-6 h-6 text-red-500" />
+              </div>
+              <h3 className="text-lg font-medium text-red-800 mb-2">课程设计师分析失败</h3>
+              <p className="text-sm text-red-600 mb-4 max-w-md mx-auto">{error}</p>
+              <Button
+                variant="outline"
+                onClick={() => simulateAgentOutput('designer')}
+                disabled={isProcessing}
+                className="border-red-300 text-red-700 hover:bg-red-100"
+              >
+                <RotateCcw className="w-4 h-4 mr-2" />
+                重新分析
+              </Button>
+            </CardContent>
+          </Card>
+        );
+      }
       return (
         <Card className="py-12 text-center">
           <CardContent>
@@ -903,7 +1002,30 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
   // 渲染协作导师
   const renderCollaborator = () => {
     const output = agentOutputs.collaborator;
+    const error = agentErrors['collaborator'];
     if (!output) {
+      if (error) {
+        return (
+          <Card className="py-12 text-center border-red-200 bg-red-50">
+            <CardContent>
+              <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <Users className="w-6 h-6 text-red-500" />
+              </div>
+              <h3 className="text-lg font-medium text-red-800 mb-2">协作导师加载失败</h3>
+              <p className="text-sm text-red-600 mb-4 max-w-md mx-auto">{error}</p>
+              <Button
+                variant="outline"
+                onClick={() => simulateAgentOutput('collaborator')}
+                disabled={isProcessing}
+                className="border-red-300 text-red-700 hover:bg-red-100"
+              >
+                <RotateCcw className="w-4 h-4 mr-2" />
+                重新分析
+              </Button>
+            </CardContent>
+          </Card>
+        );
+      }
       return (
         <Card className="py-12 text-center">
           <CardContent>
@@ -1045,7 +1167,30 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
   // 渲染评价分析员
   const renderEvaluator = () => {
     const output = agentOutputs.evaluator;
+    const error = agentErrors['evaluator'];
     if (!output) {
+      if (error) {
+        return (
+          <Card className="py-12 text-center border-red-200 bg-red-50">
+            <CardContent>
+              <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <ClipboardCheck className="w-6 h-6 text-red-500" />
+              </div>
+              <h3 className="text-lg font-medium text-red-800 mb-2">评价分析员加载失败</h3>
+              <p className="text-sm text-red-600 mb-4 max-w-md mx-auto">{error}</p>
+              <Button
+                variant="outline"
+                onClick={() => simulateAgentOutput('evaluator')}
+                disabled={isProcessing}
+                className="border-red-300 text-red-700 hover:bg-red-100"
+              >
+                <RotateCcw className="w-4 h-4 mr-2" />
+                重新分析
+              </Button>
+            </CardContent>
+          </Card>
+        );
+      }
       return (
         <Card className="py-12 text-center">
           <CardContent>
@@ -1276,6 +1421,7 @@ export const CrossDisciplinaryPrep: React.FC<CrossDisciplinaryPrepProps> = ({ pr
                 setCurrentStep('start');
                 setTopic('');
                 setAgentOutputs({});
+                setAgentErrors({});
                 setFeedback({});
                 setCollaboratorMessages([]);
                 setFinalDesign(null);

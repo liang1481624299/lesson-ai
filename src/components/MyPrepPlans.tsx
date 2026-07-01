@@ -107,7 +107,7 @@ const handleExportPlan = (plan: PrepPlan) => {
   <title>${plan.title || '备课方案'}</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: 'Microsoft YaHei', Arial, sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; padding: 20px; }
+    body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Hiragino Sans GB', Arial, sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; padding: 20px; }
     .container { max-width: 1200px; margin: 0 auto; background: white; border-radius: 20px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); overflow: hidden; }
     .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 40px; text-align: center; }
     .header h1 { font-size: 2.5em; margin-bottom: 10px; }
@@ -291,7 +291,7 @@ export const MyPrepPlans: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
 
-  // 获取备课方案列表
+  // 获取备课方案列表（15秒超时）
   const fetchPlans = async () => {
     // 从 session 获取用户 ID
     const session = getSession();
@@ -304,9 +304,15 @@ export const MyPrepPlans: React.FC = () => {
     const userId = session.userId;
 
     setIsLoading(true);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
+
     try {
       // 调用后端 API 获取备课方案列表
-      const response = await fetch(`/api/plans?user_id=${userId}&session_id=${session.sessionId}`);
+      const response = await fetch(`/api/plans?user_id=${userId}&session_id=${session.sessionId}`, {
+        signal: controller.signal,
+      });
 
       if (!response.ok) {
         throw new Error('获取备课方案失败');
@@ -318,10 +324,16 @@ export const MyPrepPlans: React.FC = () => {
       } else {
         toast.error('获取备课方案失败：' + (result.message || '未知错误'));
       }
-    } catch (error) {
-      console.error('获取备课方案失败:', error);
-      toast.error('获取备课方案失败，请稍后重试');
+    } catch (error: any) {
+      if (error.name === 'AbortError') {
+        console.warn('获取备课方案超时');
+        toast.error('获取备课方案超时，请检查网络后刷新重试');
+      } else {
+        console.error('获取备课方案失败:', error);
+        toast.error('获取备课方案失败，请稍后重试');
+      }
     } finally {
+      clearTimeout(timeoutId);
       setIsLoading(false);
     }
   };
@@ -382,7 +394,7 @@ export const MyPrepPlans: React.FC = () => {
   <title>${plan.title || '备课方案'}</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: 'Microsoft YaHei', Arial, sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; padding: 20px; }
+    body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Hiragino Sans GB', Arial, sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; padding: 20px; }
     .container { max-width: 1200px; margin: 0 auto; background: white; border-radius: 20px; box-shadow: 0 20px 60px rgba(0,0,0,0.3); overflow: hidden; }
     .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 40px; text-align: center; }
     .header h1 { font-size: 2.5em; margin-bottom: 10px; }

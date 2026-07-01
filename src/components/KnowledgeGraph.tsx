@@ -407,13 +407,14 @@ const svgRef = useRef<SVGSVGElement>(null);
       .force('charge', d3.forceManyBody().strength(-400))
       .force('center', d3.forceCenter(graphWidth / 2, graphHeight / 2))
       .force('collision', d3.forceCollide().radius(60))
-      .alphaDecay(0.02)  // 降低衰减速度，让模拟更充分
-      .velocityDecay(0.4); // 增加速度衰减，让节点更快稳定
+      .alphaDecay(0.05)   // 加快收敛
+      .velocityDecay(0.45) // 增大阻尼
+      .stop();             // 手动控制 tick
 
     simulationRef.current = simulation;
 
-    simulation.on('tick', () => {
-      // 计算连线的曲线路径
+    // tick 位置更新逻辑（与原始 .on('tick') 完全一致）
+    const updatePositions = () => {
       link.attr('d', (d: any) => {
         const source = d.source;
         const target = d.target;
@@ -423,25 +424,19 @@ const svgRef = useRef<SVGSVGElement>(null);
         const dy = target.y - source.y;
         const dr = Math.sqrt(dx * dx + dy * dy);
 
-        // 如果有重复边，使用贝塞尔曲线
         if (d.duplicateTotal > 1 && dr > 0) {
-          // 根据重复索引计算偏移量，均匀分布
           const offset = (d.duplicateIndex - (d.duplicateTotal - 1) / 2) * 40;
           const mx = (source.x + target.x) / 2;
           const my = (source.y + target.y) / 2;
-          // 计算垂直于连线的方向
           const nx = -dy / dr;
           const ny = dx / dr;
           const cx = mx + nx * offset;
           const cy = my + ny * offset;
           return `M${source.x},${source.y}Q${cx},${cy} ${target.x},${target.y}`;
         }
-
-        // 单条连线使用直线
         return `M${source.x},${source.y}L${target.x},${target.y}`;
       });
 
-      // 更新连线标签位置
       linkLabel.attr('transform', (d: any) => {
         const source = d.source;
         const target = d.target;
@@ -452,7 +447,6 @@ const svgRef = useRef<SVGSVGElement>(null);
         const dr = Math.sqrt(dx * dx + dy * dy);
 
         let x, y;
-        // 对于重复边，标签跟随曲线的控制点
         if (d.duplicateTotal > 1 && dr > 0) {
           const offset = (d.duplicateIndex - (d.duplicateTotal - 1) / 2) * 40;
           const mx = (source.x + target.x) / 2;
@@ -460,17 +454,31 @@ const svgRef = useRef<SVGSVGElement>(null);
           const nx = -dy / dr;
           const ny = dx / dr;
           x = mx + nx * offset;
-          y = my + ny * offset - 8; // 向上偏移避免与线重叠
+          y = my + ny * offset - 8;
         } else {
           x = (source.x + target.x) / 2;
           y = (source.y + target.y) / 2 - 8;
         }
-
         return `translate(${x},${y})`;
       });
 
       node.attr('transform', (d) => `translate(${d.x || 0},${d.y || 0})`);
-    });
+    };
+
+    // 分批手动 tick：每帧 20 次，200 次共 10 帧 ≈ 160ms
+    const TOTAL_TICKS = 200;
+    const BATCH = 20;
+    let tickCount = 0;
+
+    function batchStep() {
+      const end = Math.min(tickCount + BATCH, TOTAL_TICKS);
+      while (tickCount < end) { simulation.tick(); tickCount++; }
+      updatePositions();
+      if (tickCount < TOTAL_TICKS) {
+        requestAnimationFrame(batchStep);
+      }
+    }
+    requestAnimationFrame(batchStep);
   }, [renderGraph, onNodeClick, isFullscreen]);
 
   // Schedule graph initialization after layout so DOM dimensions are ready.

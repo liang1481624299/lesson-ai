@@ -1,0 +1,35 @@
+# pre-commit hooks — git commit 前自动检查
+# 安装: pip install pre-commit && pre-commit install
+# 注意: 前端项目需要先确保 Node.js 和 npm 包已安装
+
+repos:
+  - repo: https://github.com/pre-commit/mirrors-eslint
+    rev: v9.26.0
+    hooks:
+      - id: eslint
+        args: [--fix]
+        files: \.(js|ts|tsx|jsx)$
+        types: [file]
+        additional_dependencies:
+          - eslint
+          - eslint-plugin-react-hooks
+          - eslint-plugin-react-refresh
+          - typescript
+          - typescript-eslint
+
+  - repo: https://github.com/pre-commit/mirrors-prettier
+    rev: v4.0.0-alpha.8
+    hooks:
+      - id: prettier
+        args: [--write]
+        files: \.(ts|tsx|js|jsx|json|css|md)$
+
+  - repo: local
+    hooks:
+      - id: typecheck
+        name: TypeScript type check
+        entry: npx tsc -b --noEmit
+        language: system
+        pass_filenames: false
+        always_run: true
+        files: ^src/

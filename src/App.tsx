@@ -61,6 +61,16 @@ function App() {
   useEffect(() => {
     const checkSession = async () => {
       try {
+        // DEMO 模式 / 绕过登录（localStorage.bypassAuth=1 或 VITE_DEMO_MODE=true 时启用）
+        if (localStorage.getItem('bypassAuth') === '1' || import.meta.env.VITE_DEMO_MODE === 'true') {
+          setUser({ id: 'demo', username: 'demo', name: '演示用户', is_admin: 1 });
+          setActiveSection(localStorage.getItem('appActiveSection') === 'knowledge-graph' ? 'knowledge-graph' : 'prep');
+          setIsCheckingSession(false);
+          setInitialLoadComplete(true);
+          toast.success('演示模式已启用');
+          return;
+        }
+
         const session = getSession();
         if (session) {
           // 验证会话是否有效
@@ -341,7 +351,7 @@ function App() {
             <div>
               <h1 className="text-xl font-bold text-slate-800">
                 {currentSection === 'cases' ? '人工智能案例展示交流区' :
-                 currentSection === 'prep' ? '跨学科备课区' : 
+                 currentSection === 'prep' ? '跨学科备课区' :
                  currentSection === 'knowledge-graph' ? '知识图谱全景' : '我的备课方案'}
               </h1>
               <p className="text-sm text-slate-500">

@@ -35,8 +35,45 @@ export const extractJsonFromResponse = (content: string): string => {
 // 保持向后兼容的别名
 const extractCodeBlock = extractJsonFromResponse;
 
-// 调用大模型API
-export const callLLM = async (model: string, messages: LLMRequest['messages']): Promise<string> => {
+// 带超时的 fetch 封装
+const fetchWithTimeout = async (url: string, options: RequestInit, timeoutMs: number = 30000): Promise<Response> => {
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+
+  // 如果调用方已传入 signal，联动取消
+  if (options.signal) {
+    // 如果外部 signal 已经 aborted，立即传播
+    if (options.signal.aborted) {
+      controller.abort();
+    } else {
+      options.signal.addEventListener('abort', onExternalAbort);
+    }
+  }
+
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    return response;
+  } catch (error: any) {
+    if (error.name === 'AbortError') {
+      // 区分外部取消和超时
+      if (options.signal?.aborted) {
+        throw error;
+      }
+      throw new Error(`请求超时（${timeoutMs / 1000}秒），请检查网络或稍后重试`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeoutId);
+    // 清理外部 signal 监听器，防止内存泄漏
+    if (options.signal && !options.signal.aborted) {
+      options.signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+};
+
+// 调用大模型API（30秒超时，支持外部取消）
+export const callLLM = async (model: string, messages: LLMRequest['messages'], signal?: AbortSignal): Promise<string> => {
   const prompt = messages
     .map(({ role, content }) => `${role.toUpperCase()}: ${content}`)
     .join('\n\n');
@@ -49,7 +86,7 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
       firstMessagePreview: messages[0]?.content
     });
 
-    const response = await fetch(API_URL, {
+    const response = await fetchWithTimeout(API_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -59,7 +96,8 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
         model,
         stream: false,
       }),
-    });
+      signal,
+    }, 120000);  // LLM 调用 120s 超时（配合后端 SSE 心跳保活）
 
     console.log('API响应状态:', response.status, response.statusText);
 
@@ -91,13 +129,14 @@ export const callLLM = async (model: string, messages: LLMRequest['messages']): 
   }
 };
 
-// 调用国平台资源查询接口
+// 调用国平台资源查询接口（30秒超时，支持外部取消）
 export const queryNationalResources = async (
   topic: string,
-  nResults: number = 5
+  nResults: number = 5,
+  signal?: AbortSignal
 ): Promise<{ 国平台资源: Array<{ name: string; url: string; description: string; type: string }>; 其他科普资源: Array<{ name: string; url: string; description: string; type: string }> }> => {
   try {
-    const response = await fetch('/api/resource/query-national-resources', {
+    const response = await fetchWithTimeout('/api/resource/query-national-resources', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -106,7 +145,8 @@ export const queryNationalResources = async (
         topic,
         n_results: nResults,
       }),
-    });
+      signal,
+    }, 30000);
 
     if (!response.ok) {
       throw new Error(`资源查询失败: ${response.status}`);
@@ -114,19 +154,24 @@ export const queryNationalResources = async (
 
     const data = await response.json();
     return data.resources || { 国平台资源: [], 其他科普资源: [] };
-  } catch (error) {
+  } catch (error: any) {
+    // 忽略 abort 错误
+    if (error.name === 'AbortError') {
+      return { 国平台资源: [], 其他科普资源: [] };
+    }
     console.error('国平台资源查询接口调用失败:', error);
     return { 国平台资源: [], 其他科普资源: [] };
   }
 };
 
-// 调用知识图谱查询接口
+// 调用知识图谱查询接口（30秒超时，支持外部取消）
 export const invokeChromaQuery = async (
   queries: string[],
-  nResults: number = 5
+  nResults: number = 5,
+  signal?: AbortSignal
 ): Promise<{ nodes: any[]; links: any[] }> => {
   try {
-    const response = await fetch(KG_QUERY_URL, {
+    const response = await fetchWithTimeout(KG_QUERY_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -135,7 +180,8 @@ export const invokeChromaQuery = async (
         queries,
         n_results: nResults,
       }),
-    });
+      signal,
+    }, 30000);
 
     if (!response.ok) {
       throw new Error(`知识图谱查询失败: ${response.status}`);
@@ -146,7 +192,11 @@ export const invokeChromaQuery = async (
       nodes: data.nodes || [],
       links: data.links || [],
     };
-  } catch (error) {
+  } catch (error: any) {
+    // 忽略 abort 错误
+    if (error.name === 'AbortError') {
+      return { nodes: [], links: [] };
+    }
     console.error('知识图谱查询接口调用失败:', error);
     return { nodes: [], links: [] };
   }
@@ -170,11 +220,20 @@ xx年级/学段的xx主题培养学生什么核心素养和能力
 - 初中阶段只能出现以下学科：语文、数学、英语、物理、化学、生物、历史、思想政治、地理、信息技术、劳动与技术、体育、音乐、美术、艺术；
 - 高中阶段只能出现以下学科：语文、数学、英语、物理、化学、生物、历史、思想政治、地理、信息技术、通用技术、体育、音乐、美术、艺术。
 
+**驱动性问题品质要求**：
+- 开放性：没有唯一正确答案，能引发多元探究
+- 可探究性：学生可以通过查阅资料、实验、讨论等方式探索
+- 跨学科性：至少涉及2个以上学科的知识和方法
+- 真实性：贴近学生生活或社会现实
+
+**学段梯度建议要求**：
+每个学段建议需包含：适用年级范围、学科融合方式、核心素养培养方向、活动形式建议
+
 严格按照JSON格式输出以下内容：
 {
   "topicNode": ["核心节点名称", "核心节点简短描述"],
   "drivingQuestion": "驱动性问题",
-  "gradeSuggestions": {"小学": "小学学段建议", "初中": "初中学段建议", "高中": "高中学段建议"},
+  "gradeSuggestions": {"小学": "小学学段建议（含适用年级、学科融合方式、核心素养培养方向、活动形式建议）", "初中": "初中学段建议（含适用年级、学科融合方式、核心素养培养方向、活动形式建议）", "高中": "高中学段建议（含适用年级、学科融合方式、核心素养培养方向、活动形式建议）"},
   "keyConcepts": ["关键概念1", "关键概念2"],
   "subjectConnections": [{"subject": "学科", "concepts": ["概念1", "概念2"]}],
   "questions": ["问题1", "问题2", "……"]
