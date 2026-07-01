@@ -38,7 +38,7 @@ SILICONFLOW_MODEL=Qwen/Qwen3-Embedding-4B
 ### 2. 导出 Neo4j 语义文件
 
 ```powershell
-python sync_neo4j_semantic_texts.py
+python tools/sync_neo4j_semantic_texts.py
 ```
 
 生成文件：
@@ -51,7 +51,7 @@ data/neo4j_relationships_semantic_texts.jsonl
 ### 3. 构建 Chroma 向量库
 
 ```powershell
-python build_kg_chroma.py
+python tools/build_kg_chroma.py
 ```
 
 默认写入目录：
@@ -63,7 +63,7 @@ chroma_kg_db
 如需同时索引节点记录，可使用：
 
 ```powershell
-python build_kg_chroma.py --include-node-records
+python tools/build_kg_chroma.py --include-node-records
 ```
 
 ### 4. 重启后端服务

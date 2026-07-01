@@ -2,21 +2,23 @@
 FastAPI 后端服务
 """
 
+from datetime import datetime, timezone
+import os
 from os import getenv
+import re
+
+from bson.objectid import ObjectId
+from chromadb import Client, PersistentClient
 from chromadb.config import Settings
-from chromadb import PersistentClient, Client
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
-from zhipuai import ZhipuAI
 from pymongo import MongoClient
-from bson.objectid import ObjectId
-from datetime import datetime
-import re
+from zhipuai import ZhipuAI
 
 try:
-    from lib.user_auth import UserAuthManager
+    from lib.kg_query import query_knowledge_graph as kg_query
     from lib.neo4j_client import neo4j_conn
     from lib.runtime_config import (
         ensure_directory,
@@ -26,12 +28,13 @@ try:
         get_session_ttl_hours,
         get_user_auth_db_path,
         is_chroma_persistent,
+        is_demo_mode,
         is_neo4j_required,
     )
-    from lib.kg_query import query_knowledge_graph as kg_query
+    from lib.user_auth import UserAuthManager
 except ModuleNotFoundError:
     # Backward compatibility for images using the legacy flat module layout.
-    from user_auth import UserAuthManager
+    from kg_query import query_knowledge_graph as kg_query
     from neo4j_client import neo4j_conn
     from runtime_config import (
         ensure_directory,
@@ -41,14 +44,19 @@ except ModuleNotFoundError:
         get_session_ttl_hours,
         get_user_auth_db_path,
         is_chroma_persistent,
+        is_demo_mode,
         is_neo4j_required,
     )
-    from kg_query import query_knowledge_graph as kg_query
+    from user_auth import UserAuthManager
 
 # 加载环境变量
 load_dotenv()
 
 app = FastAPI(title="智谱清言 API 服务", version="1.0.0")
+
+# 启动期安全检查
+if is_demo_mode():
+    print("⚠️  警告：DEMO_MODE=true，所有认证检查已禁用！生产环境请勿使用！", flush=True)
 
 
 def get_api_key() -> str:
@@ -71,7 +79,7 @@ class ChromaKGConnection:
 
     def __new__(cls):
         if cls._instance is None:
-            cls._instance = super(ChromaKGConnection, cls).__new__(cls)
+            cls._instance = super().__new__(cls)
             cls._instance._initialize()
         return cls._instance
 
@@ -93,8 +101,16 @@ class ChromaKGConnection:
             print(f"Chroma 知识图谱数据库连接失败: {str(e)}")
             self.client = None
 
+    def _ensure_connected(self):
+        """若连接断开，尝试重新初始化（lazy reinit）。"""
+        if self.client is not None:
+            return
+        print("[ChromaKG] 尝试重新连接...", flush=True)
+        self._initialize()
+
     def get_or_create_collection(self, collection_name):
         """获取或创建集合"""
+        self._ensure_connected()
         if not self.client:
             raise ValueError("Chroma 知识图谱客户端未初始化")
 
@@ -116,7 +132,7 @@ class ChromaResourceConnection:
 
     def __new__(cls):
         if cls._instance is None:
-            cls._instance = super(ChromaResourceConnection, cls).__new__(cls)
+            cls._instance = super().__new__(cls)
             cls._instance._initialize()
         return cls._instance
 
@@ -128,7 +144,7 @@ class ChromaResourceConnection:
             # 使用环境变量配置
             persist_dir = get_chroma_resource_persist_dir()  # 使用环境变量配置资源数据库目录
             ensure_directory(persist_dir)
-            
+
             # 创建持久化客户端，使用默认的嵌入函数
             self.client = PersistentClient(path=persist_dir)
             print(f"Chroma 资源查询数据库连接成功（持久化目录: {persist_dir}）")
@@ -136,8 +152,16 @@ class ChromaResourceConnection:
             print(f"Chroma 资源查询数据库连接失败: {str(e)}")
             self.client = None
 
+    def _ensure_connected(self):
+        """若连接断开，尝试重新初始化（lazy reinit）。"""
+        if self.client is not None:
+            return
+        print("[ChromaRes] 尝试重新连接...", flush=True)
+        self._initialize()
+
     def get_or_create_collection(self, collection_name):
         """获取或创建集合"""
+        self._ensure_connected()
         if not self.client:
             raise ValueError("Chroma 资源查询客户端未初始化")
 
@@ -164,7 +188,7 @@ class MongoDBConnection:
 
     def __new__(cls):
         if cls._instance is None:
-            cls._instance = super(MongoDBConnection, cls).__new__(cls)
+            cls._instance = super().__new__(cls)
             cls._instance._initialize()
         return cls._instance
 
@@ -172,36 +196,48 @@ class MongoDBConnection:
         """初始化 MongoDB 客户端"""
         try:
             print("正在初始化 MongoDB 客户端...")
-            
+
             # 从环境变量获取 MongoDB 连接信息
             mongo_uri = getenv("MONGODB_URI", "mongodb://localhost:27017")
             db_name = getenv("MONGODB_DB", "prep_system")
-            
-            # 创建客户端
-            self.client = MongoClient(mongo_uri)
+
+            # 创建客户端（带短超时，避免启动卡住）
+            self.client = MongoClient(mongo_uri, serverSelectionTimeoutMS=3000)
+            # 验证连接（MongoClient 是 lazy 的，需要 ping 才真正连接）
+            self.client.admin.command("ping")
             # 获取数据库
             self.db = self.client[db_name]
             # 获取集合
             self.plans_collection = self.db["prep_plans"]
             self.cases_collection = self.db["teaching_cases"]
-            
+
             print(f"MongoDB 数据库连接成功（数据库: {db_name}）")
         except Exception as e:
-            print(f"MongoDB 数据库连接失败: {str(e)}")
+            print(f"⚠️  MongoDB 数据库连接失败: {str(e)}")
+            print("   Plans/Cases API 将不可用，但服务将继续运行", flush=True)
             # 即使连接失败，也不阻止服务启动
             self.client = None
             self.db = None
             self.plans_collection = None
             self.cases_collection = None
 
+    def _ensure_connected(self):
+        """若连接已断开，尝试重新初始化（lazy reinit）。"""
+        if self.client is not None:
+            return
+        print("[MongoDB] 尝试重新连接...", flush=True)
+        self._initialize()
+
     def get_plans_collection(self):
         """获取备课方案集合"""
+        self._ensure_connected()
         if not self.plans_collection:
             raise ValueError("MongoDB 客户端未初始化")
         return self.plans_collection
 
     def get_cases_collection(self):
         """获取教学案例集合"""
+        self._ensure_connected()
         if not self.cases_collection:
             raise ValueError("MongoDB 客户端未初始化")
         return self.cases_collection
@@ -265,7 +301,9 @@ def _chroma_readiness_status() -> dict:
         "ok": kg_client_ready and resource_client_ready,
         "mode": mode,
         "blocking": persistent,
-        "message": "Chroma 客户端已初始化" if (kg_client_ready and resource_client_ready) else "Chroma 客户端未初始化",
+        "message": "Chroma 客户端已初始化"
+        if (kg_client_ready and resource_client_ready)
+        else "Chroma 客户端未初始化",
     }
 
 
@@ -321,10 +359,18 @@ class ChatRequest(BaseModel):
 
 
 def generate_stream(message: str, model: str = "glm-4"):
-    """生成流式响应"""
+    """生成流式响应（含 SSE 心跳保活，防止前端超时）"""
+    import time as _time
+
+    # 立即发送确认，让前端知道连接已建立
+    yield ": connected\n\n"
+
+    _last_heartbeat = _time.time()
+    _heartbeat_interval = 8  # 每 8 秒发送心跳，远低于前端 30s 超时
+
     try:
         api_key = get_api_key()
-        client = ZhipuAI(api_key=api_key)
+        client = ZhipuAI(api_key=api_key, timeout=120.0)
 
         response = client.chat.completions.create(
             model=model,
@@ -333,14 +379,21 @@ def generate_stream(message: str, model: str = "glm-4"):
         )
 
         for chunk in response:
+            now = _time.time()
+            if now - _last_heartbeat >= _heartbeat_interval:
+                yield ": heartbeat\n\n"
+                _last_heartbeat = now
+
             if chunk.choices[0].delta.content:
                 content = chunk.choices[0].delta.content
                 yield f"data: {content}\n\n"
+                _last_heartbeat = _time.time()  # 有实际内容时重置心跳计时
 
         yield "data: [DONE]\n\n"
 
     except Exception as e:
-        yield f"data: [ERROR] {str(e)}\n\n"
+        print(f"[SSE] 流式响应异常: {e}", flush=True)
+        yield "data: [ERROR] 服务内部错误，请稍后重试\n\n"
 
 
 # Neo4j 数据库操作接口
@@ -349,6 +402,21 @@ class CreateNodeRequest(BaseModel):
 
     label: str
     properties: dict
+
+
+def _validate_cypher_identifier(value: str, field_name: str) -> str:
+    """校验 Cypher 标识符（label / relationship_type），防止注入。
+
+    仅允许字母、数字、下划线，且必须以字母或下划线开头。
+    """
+    import re as _re
+
+    if not _re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", value):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{field_name} 包含非法字符，仅允许字母、数字和下划线",
+        )
+    return value
 
 
 def _get_neo4j_driver():
@@ -360,16 +428,20 @@ def _get_neo4j_driver():
 
 
 @app.post("/api/neo4j/create-node")
-async def create_node(request: CreateNodeRequest):
+async def create_node(request: CreateNodeRequest, session_id: str = None):
     """
     创建 Neo4j 节点
 
     Args:
         request: 创建节点请求
+        session_id: session ID（验证）
     """
+    if not session_id or not auth_manager.validate_session(session_id).get("valid"):
+        raise HTTPException(status_code=401, detail="未登录或 session 已过期")
+    _validate_cypher_identifier(request.label, "label")
     try:
         with _get_neo4j_driver().session() as session:
-            query = f"CREATE (n:{request.label}) SET n = $properties RETURN n"
+            query = f"CREATE (n:`{request.label}`) SET n = $properties RETURN n"
             result = session.run(query, properties=request.properties)
             node = result.single()
             return {"success": True, "node": dict(node["n"])}
@@ -378,17 +450,22 @@ async def create_node(request: CreateNodeRequest):
 
 
 @app.get("/api/neo4j/get-nodes")
-async def get_nodes(label: str = None):
+async def get_nodes(label: str = None, session_id: str = None):
     """
     获取 Neo4j 节点
 
     Args:
         label: 节点标签（可选）
+        session_id: session ID（验证）
     """
+    if not session_id or not auth_manager.validate_session(session_id).get("valid"):
+        raise HTTPException(status_code=401, detail="未登录或 session 已过期")
+    if label:
+        _validate_cypher_identifier(label, "label")
     try:
         with _get_neo4j_driver().session() as session:
             if label:
-                query = f"MATCH (n:{label}) RETURN n"
+                query = f"MATCH (n:`{label}`) RETURN n"
             else:
                 query = "MATCH (n) RETURN n"
             result = session.run(query)
@@ -406,6 +483,7 @@ async def create_relationship(
     end_property: dict,
     relationship_type: str,
     rel_properties: dict = None,
+    session_id: str = None,
 ):
     """
     创建 Neo4j 关系
@@ -417,19 +495,23 @@ async def create_relationship(
         end_property: 结束节点属性（用于匹配）
         relationship_type: 关系类型
         rel_properties: 关系属性（可选）
+        session_id: session ID（验证）
     """
+    if not session_id or not auth_manager.validate_session(session_id).get("valid"):
+        raise HTTPException(status_code=401, detail="未登录或 session 已过期")
+    _validate_cypher_identifier(start_label, "start_label")
+    _validate_cypher_identifier(end_label, "end_label")
+    _validate_cypher_identifier(relationship_type, "relationship_type")
     try:
         with _get_neo4j_driver().session() as session:
             # 构建查询
-            start_match = " AND ".join(
-                [f"s.{k} = ${k}_start" for k in start_property.keys()]
-            )
+            start_match = " AND ".join([f"s.{k} = ${k}_start" for k in start_property.keys()])
             end_match = " AND ".join([f"e.{k} = ${k}_end" for k in end_property.keys()])
 
             query = f"""
-            MATCH (s:{start_label}) WHERE {start_match}
-            MATCH (e:{end_label}) WHERE {end_match}
-            CREATE (s)-[r:{relationship_type}]->(e)
+            MATCH (s:`{start_label}`) WHERE {start_match}
+            MATCH (e:`{end_label}`) WHERE {end_match}
+            CREATE (s)-[r:`{relationship_type}`]->(e)
             """
 
             if rel_properties:
@@ -470,7 +552,7 @@ async def chat(request: ChatRequest):
         # 同步模式
         try:
             api_key = get_api_key()
-            client = ZhipuAI(api_key=api_key)
+            client = ZhipuAI(api_key=api_key, timeout=120.0)
 
             response = client.chat.completions.create(
                 model=request.model,
@@ -534,9 +616,9 @@ async def mongodb_health_check():
                 "success": False,
                 "message": "MongoDB 客户端未初始化",
             }
-        
+
         # 测试连接
-        mongo_conn.client.admin.command('ping')
+        mongo_conn.client.admin.command("ping")
         return {
             "success": True,
             "message": "MongoDB 连接正常",
@@ -591,6 +673,12 @@ async def register(request: RegisterRequest):
     Args:
         request: 注册请求（包含用户名、密码、邮箱、昵称）
     """
+    if is_demo_mode():
+        return {
+            "success": True,
+            "message": "演示模式：注册成功",
+            "user_id": "demo-user-id",
+        }
     try:
         result = auth_manager.register_user(
             username=request.username,
@@ -623,10 +711,15 @@ async def login(request: LoginRequest):
     Returns:
         返回 session ID 和用户信息
     """
+    if is_demo_mode():
+        return {
+            "success": True,
+            "message": "演示模式：登录成功",
+            "session_id": "demo-session-id",
+            "user_id": "demo-user-id",
+        }
     try:
-        result = auth_manager.login_user(
-            username=request.username, password=request.password
-        )
+        result = auth_manager.login_user(username=request.username, password=request.password)
 
         if not result["success"]:
             raise HTTPException(status_code=401, detail=result["message"])
@@ -675,6 +768,12 @@ async def validate_session(session_id: str = None):
     Args:
         session_id: session ID
     """
+    if is_demo_mode():
+        return {
+            "valid": True,
+            "user_id": "demo-user-id",
+            "username": "demo-user",
+        }
     try:
         if not session_id:
             raise HTTPException(status_code=400, detail="session_id 不能为空")
@@ -781,9 +880,7 @@ async def delete_user(password: str = None, session_id: str = None):
         if not session_info["valid"]:
             raise HTTPException(status_code=401, detail="session 已过期或无效")
 
-        result = auth_manager.delete_user(
-            user_id=session_info["user_id"], password=password
-        )
+        result = auth_manager.delete_user(user_id=session_info["user_id"], password=password)
 
         if not result["success"]:
             raise HTTPException(status_code=400, detail=result["message"])
@@ -931,7 +1028,7 @@ async def add_documents(request: ChromaAddDocumentRequest):
 
         # 尝试添加文档，使用较小的批量
         for i, doc in enumerate(request.documents):
-            print(f"添加第 {i+1} 个文档")
+            print(f"添加第 {i + 1} 个文档")
             doc_id = request.ids[i] if request.ids else f"doc{i}"
             metadata = request.metadatas[i] if request.metadatas else None
 
@@ -941,9 +1038,7 @@ async def add_documents(request: ChromaAddDocumentRequest):
                 ids=[doc_id],
             )
 
-        print(
-            f"成功添加 {len(request.documents)} 个文档到集合 {request.collection_name}"
-        )
+        print(f"成功添加 {len(request.documents)} 个文档到集合 {request.collection_name}")
         return {
             "success": True,
             "message": f"成功添加 {len(request.documents)} 个文档到集合 {request.collection_name}",
@@ -1005,7 +1100,7 @@ async def query_resource_url(request: ResourceURLQueryRequest):
         results = collection.query(
             query_texts=[request.resource_name],
             n_results=request.n_results,
-            include=["documents", "metadatas"]
+            include=["documents", "metadatas"],
         )
 
         # 从查询结果中提取URL
@@ -1015,12 +1110,12 @@ async def query_resource_url(request: ResourceURLQueryRequest):
                 for doc in docs:
                     # 文档格式: "主题, URL"
                     if isinstance(doc, str):
-                        parts = doc.split(',')
+                        parts = doc.split(",")
                         if len(parts) >= 2:
                             # 提取URL（从第二个部分开始，因为URL可能包含逗号）
-                            url_part = ','.join(parts[1:]).strip()
+                            url_part = ",".join(parts[1:]).strip()
                             # 使用正则表达式提取URL
-                            url_pattern = r'https?://[^\s]+'
+                            url_pattern = r"https?://[^\s]+"
                             found_urls = re.findall(url_pattern, url_part)
                             if found_urls:
                                 urls.append(found_urls[0])
@@ -1028,7 +1123,7 @@ async def query_resource_url(request: ResourceURLQueryRequest):
         return {
             "success": True,
             "resource_name": request.resource_name,
-            "urls": list(set(urls))  # 去重
+            "urls": list(set(urls)),  # 去重
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"查询资源URL失败: {str(e)}")
@@ -1056,6 +1151,7 @@ async def query_national_resources(request: NationalResourceQueryRequest):
         request: 查询请求
     """
     try:
+
         def safe_query(collection, query_text, n_results=10, get_all=False):
             """安全查询封装"""
             try:
@@ -1064,19 +1160,17 @@ async def query_national_resources(request: NationalResourceQueryRequest):
 
                 if get_all:
                     # 获取集合所有文档！！不向量搜索！
-                    res = collection.get(
-                        include=["documents", "metadatas"]
-                    )
+                    res = collection.get(include=["documents", "metadatas"])
                     docs = res.get("documents", [])
                     metas = res.get("metadatas", [])
                     # dists 全填0
-                    dists = [0] * len(docs) 
+                    dists = [0] * len(docs)
                     return docs, metas, dists
                 else:
                     res = collection.query(
                         query_texts=[query_text],
                         n_results=n_results,
-                        include=["documents", "metadatas", "distances"]
+                        include=["documents", "metadatas", "distances"],
                     )
 
                     docs = res.get("documents") or [[]]
@@ -1092,14 +1186,16 @@ async def query_national_resources(request: NationalResourceQueryRequest):
             """简单 rerank（向量 + 关键词）"""
             results = []
             query_lower = query.lower()
-            query_chars = set(query_lower.replace(' ', ''))
+            query_chars = set(query_lower.replace(" ", ""))
 
-            def extract_chinese_words(text, lengths=[2, 3, 4]):
+            def extract_chinese_words(text, lengths=None):
+                if lengths is None:
+                    lengths = [2, 3, 4]
                 words = set()
                 for length in lengths:
                     for i in range(len(text) - length + 1):
-                        word = text[i:i+length]
-                        if re.match(r'[\u4e00-\u9fa5]+$', word):
+                        word = text[i : i + length]
+                        if re.match(r"[\u4e00-\u9fa5]+$", word):
                             words.add(word)
                 return words
 
@@ -1112,9 +1208,9 @@ async def query_national_resources(request: NationalResourceQueryRequest):
                 if resource_type == "其他科普资源":
                     match_text = (doc or "").lower()
                 else:
-                    tl1 = meta.get('title_level_1', '').lower()
-                    tl2 = meta.get('title_level_2', '').lower()
-                    tl3 = meta.get('title_level_3', '').lower()
+                    tl1 = meta.get("title_level_1", "").lower()
+                    tl2 = meta.get("title_level_2", "").lower()
+                    tl3 = meta.get("title_level_3", "").lower()
                     match_text = f"{tl1} {tl2} {tl3}".strip()
 
                 # 优先匹配标题里的核心词（物理、汽车等！
@@ -1135,7 +1231,7 @@ async def query_national_resources(request: NationalResourceQueryRequest):
                             keyword_score = 0.9
                         if "汽车" in query_lower and "汽车" in match_text:
                             keyword_score = 0.9
-                
+
                 score = (1 - dist) * 0.3 + keyword_score * 0.7
 
                 if score > 0:
@@ -1144,19 +1240,19 @@ async def query_national_resources(request: NationalResourceQueryRequest):
 
                     if resource_type == "其他科普资源":
                         if isinstance(doc, str):
-                            parts = doc.split(',')
+                            parts = doc.split(",")
                             name = parts[0].strip()
                             if len(parts) >= 2:
-                                url_part = ','.join(parts[1:]).strip()
-                                url_pattern = r'https?://[^\s]+'
+                                url_part = ",".join(parts[1:]).strip()
+                                url_pattern = r"https?://[^\s]+"
                                 found_urls = re.findall(url_pattern, url_part)
                                 if found_urls:
                                     url = found_urls[0]
                     else:
-                        tl1 = meta.get('title_level_1', '')
-                        tl2 = meta.get('title_level_2', '')
-                        tl3 = meta.get('title_level_3', '')
-                        name = ' '.join([tl1, tl2, tl3]).strip()
+                        tl1 = meta.get("title_level_1", "")
+                        tl2 = meta.get("title_level_2", "")
+                        tl3 = meta.get("title_level_3", "")
+                        name = " ".join([tl1, tl2, tl3]).strip()
 
                     site_name = resource_type
                     if url:
@@ -1175,13 +1271,15 @@ async def query_national_resources(request: NationalResourceQueryRequest):
                         elif "eduyun" in url or "jpk" in url:
                             site_name = "国平台资源"
 
-                    results.append({
-                        "name": name,
-                        "url": url,
-                        "description": "",
-                        "type": site_name,
-                        "score": score
-                    })
+                    results.append(
+                        {
+                            "name": name,
+                            "url": url,
+                            "description": "",
+                            "type": site_name,
+                            "score": score,
+                        }
+                    )
 
             results.sort(key=lambda x: x["score"], reverse=True)
             return results
@@ -1194,7 +1292,7 @@ async def query_national_resources(request: NationalResourceQueryRequest):
 [{{"name":"", "description":""}}]
 """
 
-                client = ZhipuAI(api_key=get_api_key())
+                client = ZhipuAI(api_key=get_api_key(), timeout=120.0)
                 res = client.chat.completions.create(
                     model="glm-4",
                     messages=[{"role": "user", "content": prompt}],
@@ -1203,16 +1301,20 @@ async def query_national_resources(request: NationalResourceQueryRequest):
 
                 import json
                 import re
-                match = re.search(r'\[.*\]', res.choices[0].message.content, re.DOTALL)
+
+                match = re.search(r"\[.*\]", res.choices[0].message.content, re.DOTALL)
                 if match:
                     data = json.loads(match.group(0))
-                    return [{
-                        "name": d.get("name"),
-                        "url": None,
-                        "description": d.get("description", ""),
-                        "type": resource_type,
-                        "ai": True
-                    } for d in data[:n]]
+                    return [
+                        {
+                            "name": d.get("name"),
+                            "url": None,
+                            "description": d.get("description", ""),
+                            "type": resource_type,
+                            "ai": True,
+                        }
+                        for d in data[:n]
+                    ]
 
             except Exception as e:
                 print("AI生成失败:", e)
@@ -1225,19 +1327,25 @@ async def query_national_resources(request: NationalResourceQueryRequest):
         teach_collection = chroma_resource_conn.get_or_create_collection("teaching_designs")
 
         # 两个集合都获取所有文档，不向量搜索！
-        car_docs, car_metas, car_dists = safe_query(car_collection, request.topic, 100, get_all=True)
-        teach_docs, teach_metas, teach_dists = safe_query(teach_collection, request.topic, 100, get_all=True)
+        car_docs, car_metas, car_dists = safe_query(
+            car_collection, request.topic, 100, get_all=True
+        )
+        teach_docs, teach_metas, teach_dists = safe_query(
+            teach_collection, request.topic, 100, get_all=True
+        )
 
         print(f"car_docs 数量: {len(car_docs)}, 内容: {car_docs}")
         print(f"teach_docs 数量: {len(teach_docs)}, 前3条: {teach_docs[:3]}")
 
         car_results = simple_rerank(request.topic, car_docs, car_metas, car_dists, "其他科普资源")
-        teach_results = simple_rerank(request.topic, teach_docs, teach_metas, teach_dists, "国平台资源")
+        teach_results = simple_rerank(
+            request.topic, teach_docs, teach_metas, teach_dists, "国平台资源"
+        )
 
         print(f"car_results 数量: {len(car_results)}")
 
-        car_results = car_results[:request.n_results]
-        teach_results = teach_results[:request.n_results]
+        car_results = car_results[: request.n_results]
+        teach_results = teach_results[: request.n_results]
 
         if len(car_results) < request.n_results:
             car_results += ai_generate(request.n_results - len(car_results), "其他科普资源")
@@ -1247,14 +1355,12 @@ async def query_national_resources(request: NationalResourceQueryRequest):
 
         return {
             "success": True,
-            "resources": {
-                "其他科普资源": car_results,
-                "国平台资源": teach_results
-            }
+            "resources": {"其他科普资源": car_results, "国平台资源": teach_results},
         }
 
     except Exception as e:
         import traceback
+
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1305,6 +1411,7 @@ async def test_chroma():
 
 class PrepPlanRequest(BaseModel):
     """备课方案请求模型"""
+
     title: str
     topic: str
     content: dict
@@ -1314,6 +1421,7 @@ class PrepPlanRequest(BaseModel):
 
 class PrepPlanUpdateRequest(BaseModel):
     """备课方案更新请求模型"""
+
     title: str = None
     topic: str = None
     content: dict = None
@@ -1324,7 +1432,7 @@ class PrepPlanUpdateRequest(BaseModel):
 async def create_prep_plan(request: PrepPlanRequest, session_id: str = None):
     """
     创建备课方案
-    
+
     Args:
         request: 备课方案请求
         session_id: session ID（验证）
@@ -1332,23 +1440,23 @@ async def create_prep_plan(request: PrepPlanRequest, session_id: str = None):
     try:
         if not session_id:
             raise HTTPException(status_code=401, detail="未登录")
-        
+
         # 验证 session
         session_info = auth_manager.validate_session(session_id)
         if not session_info["valid"]:
             raise HTTPException(status_code=401, detail="session 已过期或无效")
-        
+
         # 验证用户 ID 匹配
         if session_info["user_id"] != request.user_id:
             raise HTTPException(status_code=403, detail="无权为其他用户创建备课方案")
-        
+
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.plans_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.plans_collection
-        
+
         # 创建备课方案
         plan = {
             "title": request.title,
@@ -1356,18 +1464,14 @@ async def create_prep_plan(request: PrepPlanRequest, session_id: str = None):
             "content": request.content,
             "user_id": request.user_id,
             "current_step": request.current_step,
-            "created_at": datetime.utcnow(),
-            "updated_at": datetime.utcnow()
+            "created_at": datetime.now(tz=timezone.utc),
+            "updated_at": datetime.now(tz=timezone.utc),
         }
-        
+
         # 插入到 MongoDB
         result = collection.insert_one(plan)
-        
-        return {
-            "success": True,
-            "message": "备课方案创建成功",
-            "plan_id": str(result.inserted_id)
-        }
+
+        return {"success": True, "message": "备课方案创建成功", "plan_id": str(result.inserted_id)}
     except HTTPException:
         raise
     except ValueError as e:
@@ -1376,6 +1480,7 @@ async def create_prep_plan(request: PrepPlanRequest, session_id: str = None):
     except Exception as e:
         print(f"创建备课方案失败: {str(e)}")
         import traceback
+
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"创建备课方案失败: {str(e)}")
 
@@ -1384,7 +1489,7 @@ async def create_prep_plan(request: PrepPlanRequest, session_id: str = None):
 async def get_prep_plans(user_id: str = None, session_id: str = None):
     """
     获取用户的备课方案列表
-    
+
     Args:
         user_id: 用户 ID
         session_id: session ID（验证）
@@ -1392,35 +1497,31 @@ async def get_prep_plans(user_id: str = None, session_id: str = None):
     try:
         if not session_id:
             raise HTTPException(status_code=401, detail="未登录")
-        
+
         # 验证 session
         session_info = auth_manager.validate_session(session_id)
         if not session_info["valid"]:
             raise HTTPException(status_code=401, detail="session 已过期或无效")
-        
+
         # 验证用户 ID 匹配
         if session_info["user_id"] != user_id:
             raise HTTPException(status_code=403, detail="无权访问其他用户的备课方案")
-        
+
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.plans_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.plans_collection
-        
+
         # 查询用户的备课方案
         plans = list(collection.find({"user_id": user_id}).sort("created_at", -1))
-        
+
         # 转换 ObjectId 为字符串
         for plan in plans:
             plan["_id"] = str(plan["_id"])
-        
-        return {
-            "success": True,
-            "plans": plans,
-            "count": len(plans)
-        }
+
+        return {"success": True, "plans": plans, "count": len(plans)}
     except HTTPException:
         raise
     except ValueError as e:
@@ -1429,6 +1530,7 @@ async def get_prep_plans(user_id: str = None, session_id: str = None):
     except Exception as e:
         print(f"获取备课方案失败: {str(e)}")
         import traceback
+
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"获取备课方案失败: {str(e)}")
 
@@ -1437,7 +1539,7 @@ async def get_prep_plans(user_id: str = None, session_id: str = None):
 async def get_prep_plan(plan_id: str, session_id: str = None):
     """
     获取单个备课方案
-    
+
     Args:
         plan_id: 备课方案 ID
         session_id: session ID（验证）
@@ -1445,36 +1547,33 @@ async def get_prep_plan(plan_id: str, session_id: str = None):
     try:
         if not session_id:
             raise HTTPException(status_code=401, detail="未登录")
-        
+
         # 验证 session
         session_info = auth_manager.validate_session(session_id)
         if not session_info["valid"]:
             raise HTTPException(status_code=401, detail="session 已过期或无效")
-        
+
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.plans_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.plans_collection
-        
+
         # 查询备课方案
         plan = collection.find_one({"_id": ObjectId(plan_id)})
-        
+
         if not plan:
             raise HTTPException(status_code=404, detail="备课方案不存在")
-        
+
         # 验证用户权限
         if plan["user_id"] != session_info["user_id"]:
             raise HTTPException(status_code=403, detail="无权访问此备课方案")
-        
+
         # 转换 ObjectId 为字符串
         plan["_id"] = str(plan["_id"])
-        
-        return {
-            "success": True,
-            "plan": plan
-        }
+
+        return {"success": True, "plan": plan}
     except HTTPException:
         raise
     except Exception as e:
@@ -1485,7 +1584,7 @@ async def get_prep_plan(plan_id: str, session_id: str = None):
 async def update_prep_plan(plan_id: str, request: PrepPlanUpdateRequest, session_id: str = None):
     """
     更新备课方案
-    
+
     Args:
         plan_id: 备课方案 ID
         request: 更新请求
@@ -1494,29 +1593,29 @@ async def update_prep_plan(plan_id: str, request: PrepPlanUpdateRequest, session
     try:
         if not session_id:
             raise HTTPException(status_code=401, detail="未登录")
-        
+
         # 验证 session
         session_info = auth_manager.validate_session(session_id)
         if not session_info["valid"]:
             raise HTTPException(status_code=401, detail="session 已过期或无效")
-        
+
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.plans_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.plans_collection
-        
+
         # 查询备课方案
         plan = collection.find_one({"_id": ObjectId(plan_id)})
-        
+
         if not plan:
             raise HTTPException(status_code=404, detail="备课方案不存在")
-        
+
         # 验证用户权限
         if plan["user_id"] != session_info["user_id"]:
             raise HTTPException(status_code=403, detail="无权修改此备课方案")
-        
+
         # 准备更新数据
         update_data = {}
         if request.title is not None:
@@ -1527,15 +1626,12 @@ async def update_prep_plan(plan_id: str, request: PrepPlanUpdateRequest, session
             update_data["content"] = request.content
         if request.current_step is not None:
             update_data["current_step"] = request.current_step
-        update_data["updated_at"] = datetime.utcnow()
-        
+        update_data["updated_at"] = datetime.now(tz=timezone.utc)
+
         # 更新备课方案
         collection.update_one({"_id": ObjectId(plan_id)}, {"$set": update_data})
-        
-        return {
-            "success": True,
-            "message": "备课方案更新成功"
-        }
+
+        return {"success": True, "message": "备课方案更新成功"}
     except HTTPException:
         raise
     except Exception as e:
@@ -1546,7 +1642,7 @@ async def update_prep_plan(plan_id: str, request: PrepPlanUpdateRequest, session
 async def delete_prep_plan(plan_id: str, session_id: str = None):
     """
     删除备课方案
-    
+
     Args:
         plan_id: 备课方案 ID
         session_id: session ID（验证）
@@ -1554,34 +1650,31 @@ async def delete_prep_plan(plan_id: str, session_id: str = None):
     try:
         if not session_id:
             raise HTTPException(status_code=401, detail="未登录")
-        
+
         # 验证 session
         session_info = auth_manager.validate_session(session_id)
         if not session_info["valid"]:
             raise HTTPException(status_code=401, detail="session 已过期或无效")
-        
+
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.plans_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.plans_collection
-        
+
         # 验证方案存在且用户有权限
         plan = collection.find_one({"_id": ObjectId(plan_id)})
         if not plan:
             raise HTTPException(status_code=404, detail="备课方案不存在")
-        
+
         if plan["user_id"] != session_info["user_id"]:
             raise HTTPException(status_code=403, detail="无权删除此备课方案")
-        
+
         # 删除方案
         collection.delete_one({"_id": ObjectId(plan_id)})
-        
-        return {
-            "success": True,
-            "message": "备课方案删除成功"
-        }
+
+        return {"success": True, "message": "备课方案删除成功"}
     except HTTPException:
         raise
     except Exception as e:
@@ -1593,6 +1686,7 @@ async def delete_prep_plan(plan_id: str, session_id: str = None):
 
 class TeachingCaseRequest(BaseModel):
     """教学案例请求模型"""
+
     id: str
     themeId: str
     title: str
@@ -1604,6 +1698,7 @@ class TeachingCaseRequest(BaseModel):
 
 class TeachingCaseUpdateRequest(BaseModel):
     """教学案例更新请求模型"""
+
     title: str = None
     grade: str = None
     subjects: list[str] = None
@@ -1612,6 +1707,7 @@ class TeachingCaseUpdateRequest(BaseModel):
 
 class CommentRequest(BaseModel):
     """评论请求模型"""
+
     author: str
     content: str
 
@@ -1625,21 +1721,18 @@ async def get_teaching_cases():
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.cases_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.cases_collection
-        
+
         # 查询所有案例
         cases = list(collection.find())
-        
+
         # 转换 ObjectId 为字符串
         for case in cases:
             case["_id"] = str(case["_id"])
-        
-        return {
-            "success": True,
-            "cases": cases
-        }
+
+        return {"success": True, "cases": cases}
     except HTTPException:
         raise
     except Exception as e:
@@ -1650,7 +1743,7 @@ async def get_teaching_cases():
 async def get_teaching_case(case_id: str):
     """
     获取教学案例详情
-    
+
     Args:
         case_id: 案例 ID
     """
@@ -1658,32 +1751,26 @@ async def get_teaching_case(case_id: str):
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.cases_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.cases_collection
-        
+
         # 查询案例
         case = collection.find_one({"id": case_id})
-        
+
         if not case:
             raise HTTPException(status_code=404, detail="教学案例不存在")
-        
+
         # 增加浏览量
-        collection.update_one(
-            {"id": case_id},
-            {"$inc": {"views": 1}}
-        )
-        
+        collection.update_one({"id": case_id}, {"$inc": {"views": 1}})
+
         # 重新获取更新后的案例
         case = collection.find_one({"id": case_id})
-        
+
         # 转换 ObjectId 为字符串
         case["_id"] = str(case["_id"])
-        
-        return {
-            "success": True,
-            "case": case
-        }
+
+        return {"success": True, "case": case}
     except HTTPException:
         raise
     except Exception as e:
@@ -1694,7 +1781,7 @@ async def get_teaching_case(case_id: str):
 async def create_teaching_case(request: TeachingCaseRequest, session_id: str = None):
     """
     创建教学案例
-    
+
     Args:
         request: 教学案例请求
         session_id: session ID（验证）
@@ -1702,24 +1789,24 @@ async def create_teaching_case(request: TeachingCaseRequest, session_id: str = N
     try:
         if not session_id:
             raise HTTPException(status_code=401, detail="未登录")
-        
+
         # 验证 session
         session_info = auth_manager.validate_session(session_id)
         if not session_info["valid"]:
             raise HTTPException(status_code=401, detail="session 已过期或无效")
-        
+
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.cases_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.cases_collection
-        
+
         # 检查案例是否已存在
         existing_case = collection.find_one({"id": request.id})
         if existing_case:
             raise HTTPException(status_code=400, detail="案例 ID 已存在")
-        
+
         # 创建案例
         case = {
             "id": request.id,
@@ -1729,21 +1816,17 @@ async def create_teaching_case(request: TeachingCaseRequest, session_id: str = N
             "subjects": request.subjects,
             "content": request.content,
             "author": request.author,
-            "createdAt": datetime.utcnow().isoformat(),
-            "updatedAt": datetime.utcnow().isoformat(),
+            "createdAt": datetime.now(tz=timezone.utc).isoformat(),
+            "updatedAt": datetime.now(tz=timezone.utc).isoformat(),
             "views": 0,
             "likes": 0,
-            "comments": []
+            "comments": [],
         }
-        
+
         # 插入到 MongoDB
         collection.insert_one(case)
-        
-        return {
-            "success": True,
-            "message": "教学案例创建成功",
-            "case_id": request.id
-        }
+
+        return {"success": True, "message": "教学案例创建成功", "case_id": request.id}
     except HTTPException:
         raise
     except Exception as e:
@@ -1751,10 +1834,12 @@ async def create_teaching_case(request: TeachingCaseRequest, session_id: str = N
 
 
 @app.put("/api/cases/{case_id}")
-async def update_teaching_case(case_id: str, request: TeachingCaseUpdateRequest, session_id: str = None):
+async def update_teaching_case(
+    case_id: str, request: TeachingCaseUpdateRequest, session_id: str = None
+):
     """
     更新教学案例
-    
+
     Args:
         case_id: 案例 ID
         request: 更新请求
@@ -1763,24 +1848,24 @@ async def update_teaching_case(case_id: str, request: TeachingCaseUpdateRequest,
     try:
         if not session_id:
             raise HTTPException(status_code=401, detail="未登录")
-        
+
         # 验证 session
         session_info = auth_manager.validate_session(session_id)
         if not session_info["valid"]:
             raise HTTPException(status_code=401, detail="session 已过期或无效")
-        
+
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.cases_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.cases_collection
-        
+
         # 检查案例是否存在
         case = collection.find_one({"id": case_id})
         if not case:
             raise HTTPException(status_code=404, detail="教学案例不存在")
-        
+
         # 准备更新数据
         update_data = {}
         if request.title is not None:
@@ -1791,19 +1876,13 @@ async def update_teaching_case(case_id: str, request: TeachingCaseUpdateRequest,
             update_data["subjects"] = request.subjects
         if request.content is not None:
             update_data["content"] = request.content
-        
-        update_data["updatedAt"] = datetime.utcnow().isoformat()
-        
+
+        update_data["updatedAt"] = datetime.now(tz=timezone.utc).isoformat()
+
         # 更新案例
-        collection.update_one(
-            {"id": case_id},
-            {"$set": update_data}
-        )
-        
-        return {
-            "success": True,
-            "message": "教学案例更新成功"
-        }
+        collection.update_one({"id": case_id}, {"$set": update_data})
+
+        return {"success": True, "message": "教学案例更新成功"}
     except HTTPException:
         raise
     except Exception as e:
@@ -1814,7 +1893,7 @@ async def update_teaching_case(case_id: str, request: TeachingCaseUpdateRequest,
 async def delete_teaching_case(case_id: str, session_id: str = None):
     """
     删除教学案例
-    
+
     Args:
         case_id: 案例 ID
         session_id: session ID（验证）
@@ -1822,31 +1901,28 @@ async def delete_teaching_case(case_id: str, session_id: str = None):
     try:
         if not session_id:
             raise HTTPException(status_code=401, detail="未登录")
-        
+
         # 验证 session
         session_info = auth_manager.validate_session(session_id)
         if not session_info["valid"]:
             raise HTTPException(status_code=401, detail="session 已过期或无效")
-        
+
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.cases_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.cases_collection
-        
+
         # 检查案例是否存在
         case = collection.find_one({"id": case_id})
         if not case:
             raise HTTPException(status_code=404, detail="教学案例不存在")
-        
+
         # 删除案例
         collection.delete_one({"id": case_id})
-        
-        return {
-            "success": True,
-            "message": "教学案例删除成功"
-        }
+
+        return {"success": True, "message": "教学案例删除成功"}
     except HTTPException:
         raise
     except Exception as e:
@@ -1857,7 +1933,7 @@ async def delete_teaching_case(case_id: str, session_id: str = None):
 async def add_comment(case_id: str, request: CommentRequest):
     """
     添加评论到教学案例
-    
+
     Args:
         case_id: 案例 ID
         request: 评论请求
@@ -1866,34 +1942,27 @@ async def add_comment(case_id: str, request: CommentRequest):
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.cases_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.cases_collection
-        
+
         # 检查案例是否存在
         case = collection.find_one({"id": case_id})
         if not case:
             raise HTTPException(status_code=404, detail="教学案例不存在")
-        
+
         # 创建评论
         comment = {
-            "id": f"c{int(datetime.utcnow().timestamp() * 1000)}",
+            "id": f"c{int(datetime.now(tz=timezone.utc).timestamp() * 1000)}",
             "author": request.author,
             "content": request.content,
-            "createdAt": datetime.utcnow().isoformat()
+            "createdAt": datetime.now(tz=timezone.utc).isoformat(),
         }
-        
+
         # 添加评论
-        collection.update_one(
-            {"id": case_id},
-            {"$push": {"comments": comment}}
-        )
-        
-        return {
-            "success": True,
-            "message": "评论添加成功",
-            "comment": comment
-        }
+        collection.update_one({"id": case_id}, {"$push": {"comments": comment}})
+
+        return {"success": True, "message": "评论添加成功", "comment": comment}
     except HTTPException:
         raise
     except Exception as e:
@@ -1904,7 +1973,7 @@ async def add_comment(case_id: str, request: CommentRequest):
 async def toggle_like(case_id: str):
     """
     点赞/取消点赞教学案例
-    
+
     Args:
         case_id: 案例 ID
     """
@@ -1912,25 +1981,19 @@ async def toggle_like(case_id: str):
         # 检查 MongoDB 连接
         if mongo_conn.client is None or mongo_conn.cases_collection is None:
             raise HTTPException(status_code=503, detail="数据库连接失败，请稍后重试")
-        
+
         # 获取 MongoDB 集合
         collection = mongo_conn.cases_collection
-        
+
         # 检查案例是否存在
         case = collection.find_one({"id": case_id})
         if not case:
             raise HTTPException(status_code=404, detail="教学案例不存在")
-        
+
         # 简单实现：每次调用增加一个点赞（实际应用中应该检查用户是否已点赞）
-        collection.update_one(
-            {"id": case_id},
-            {"$inc": {"likes": 1}}
-        )
-        
-        return {
-            "success": True,
-            "message": "点赞成功"
-        }
+        collection.update_one({"id": case_id}, {"$inc": {"likes": 1}})
+
+        return {"success": True, "message": "点赞成功"}
     except HTTPException:
         raise
     except Exception as e:
@@ -2010,6 +2073,14 @@ async def kg_query_single_api(query: str, n_results: int = 8):
         raise HTTPException(status_code=500, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"知识图谱查询失败: {str(e)}")
+
+
+# ── 静态文件挂载（演示模式：前端 build 产物）───────────────────────
+_static_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+if os.path.isdir(_static_dir):
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/", StaticFiles(directory=_static_dir, html=True), name="static")
 
 
 if __name__ == "__main__":

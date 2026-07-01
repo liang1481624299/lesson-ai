@@ -24,8 +24,9 @@ wheels/
 venv/
 ENV/
 
-# IDE
+# IDE & tools
 .vscode/
+.vexp/
 .idea/
 *.swp
 *.swo
@@ -51,7 +52,7 @@ test/
 deploy/
 *.md
 *.xlsx
-add.py
+tools/
 
 # Logs
 *.log

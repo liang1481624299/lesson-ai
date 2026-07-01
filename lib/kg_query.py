@@ -4,11 +4,12 @@
 """
 
 from os import getenv
-from os.path import dirname, abspath, join
-from requests import post
-from dotenv import load_dotenv
+from os.path import abspath, dirname, join
+
 from chromadb import PersistentClient
+from dotenv import load_dotenv
 from neo4j import GraphDatabase
+from requests import post
 
 # 加载 .env 文件（使用绝对路径确保从任何目录执行都能找到）
 _backend_dir = dirname(dirname(abspath(__file__)))
@@ -82,13 +83,16 @@ def get_embedding(text: str) -> list[float]:
                 "Content-Type": "application/json",
             }
             payload = {"model": SILICONFLOW_MODEL, "input": text}
-            resp = post(
-                SILICONFLOW_EMBED_URL, json=payload, headers=headers, timeout=15
-            )
+            resp = post(SILICONFLOW_EMBED_URL, json=payload, headers=headers, timeout=15)
             resp.raise_for_status()
-            return resp.json()["data"][0]["embedding"]
-        except Exception:
-            pass
+            emb = resp.json()["data"][0]["embedding"]
+            print(
+                f"[KG] embedding: provider=siliconflow model={SILICONFLOW_MODEL} dim={len(emb)}",
+                flush=True,
+            )
+            return emb
+        except Exception as e:
+            print(f"[KG] SiliconFlow embedding 失败，回退到智谱 AI：{e}", flush=True)
 
     # 回退到智谱 AI
     if not ZHIPUAI_API_KEY:
@@ -101,7 +105,9 @@ def get_embedding(text: str) -> list[float]:
     payload = {"model": ZHIPUAI_MODEL, "input": text}
     resp = post(ZHIPUAI_EMBED_URL, json=payload, headers=headers, timeout=30)
     resp.raise_for_status()
-    return resp.json()["data"][0]["embedding"]
+    emb = resp.json()["data"][0]["embedding"]
+    print(f"[KG] embedding: provider=zhipuai model={ZHIPUAI_MODEL} dim={len(emb)}", flush=True)
+    return emb
 
 
 def _node_label(props: dict) -> str:
@@ -149,13 +155,31 @@ def _format_relationship(row: dict, distance: float | None = None, hop: int | No
 
 
 def _execute_read(query: str, **params) -> list[dict]:
-    driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
+    """复用 neo4j_client 单例 driver，避免每次查询新建连接。"""
+
+    def _fallback():
+        """回退：创建临时连接执行查询。"""
+        if not (NEO4J_URI and NEO4J_USER and NEO4J_PASSWORD):
+            raise ValueError("Neo4j 环境变量未完整配置，无法创建回退连接")
+        tmp_driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
+        try:
+            with tmp_driver.session() as session:
+                result = session.run(query, **params)
+                return [dict(r) for r in result]
+        finally:
+            tmp_driver.close()
+
     try:
+        from lib.neo4j_client import neo4j_conn
+
+        driver = neo4j_conn.get_driver()
+        # 使用单例 driver 执行查询（若连接已失效，session() 会抛异常进入 fallback）
         with driver.session() as session:
             result = session.run(query, **params)
             return [dict(r) for r in result]
-    finally:
-        driver.close()
+    except (ValueError, Exception) as e:
+        print(f"[KG] Neo4j 单例连接不可用，回退到临时连接：{e}", flush=True)
+        return _fallback()
 
 
 def _fetch_nodes_by_source_ids(source_ids: list[str]) -> list[dict]:
@@ -249,16 +273,29 @@ def _select_center_node_ids(chroma_matches: list[dict], limit: int = MAX_CENTER_
             for node_id, node_type in endpoints:
                 if not node_id:
                     continue
-                scores[node_id] = scores.get(node_id, 0) + similarity_score + _type_priority(node_type or "", NODE_TYPE_PRIORITY)
+                scores[node_id] = (
+                    scores.get(node_id, 0)
+                    + similarity_score
+                    + _type_priority(node_type or "", NODE_TYPE_PRIORITY)
+                )
         elif meta.get("kind") == "node" and meta.get("source_id"):
             node_type = meta.get("type") or ""
             node_id = meta["source_id"]
-            scores[node_id] = scores.get(node_id, 0) + similarity_score + _type_priority(node_type, NODE_TYPE_PRIORITY)
+            scores[node_id] = (
+                scores.get(node_id, 0)
+                + similarity_score
+                + _type_priority(node_type, NODE_TYPE_PRIORITY)
+            )
 
-    return [node_id for node_id, _ in sorted(scores.items(), key=lambda item: item[1], reverse=True)[:limit]]
+    return [
+        node_id
+        for node_id, _ in sorted(scores.items(), key=lambda item: item[1], reverse=True)[:limit]
+    ]
 
 
-def _fetch_subgraph_by_center_ids(center_ids: list[str], max_links: int = MAX_SUBGRAPH_LINKS) -> dict:
+def _fetch_subgraph_by_center_ids(
+    center_ids: list[str], max_links: int = MAX_SUBGRAPH_LINKS
+) -> dict:
     if not center_ids:
         return {"nodes": [], "links": []}
 
@@ -312,16 +349,22 @@ def _fetch_subgraph_by_center_ids(center_ids: list[str], max_links: int = MAX_SU
         links.append(_format_relationship(row, hop=row.get("hop")))
 
     links = _rank_and_trim_relationships(_dedupe_relationships(links), center_ids, max_links)
-    linked_node_ids = {link.get("source") for link in links} | {link.get("target") for link in links}
+    linked_node_ids = {link.get("source") for link in links} | {
+        link.get("target") for link in links
+    }
     nodes = [node for node_id, node in nodes_map.items() if node_id in linked_node_ids]
     return {"nodes": nodes, "links": links}
 
 
-def _rank_and_trim_relationships(relationships: list[dict], center_ids: list[str], max_links: int) -> list[dict]:
+def _rank_and_trim_relationships(
+    relationships: list[dict], center_ids: list[str], max_links: int
+) -> list[dict]:
     center_set = set(center_ids)
 
     def score(link: dict) -> tuple:
-        endpoint_score = int(link.get("source") in center_set) + int(link.get("target") in center_set)
+        endpoint_score = int(link.get("source") in center_set) + int(
+            link.get("target") in center_set
+        )
         relation_score = _type_priority(link.get("type") or "", RELATION_TYPE_PRIORITY)
         distance = link.get("distance")
         distance_score = -(distance or 0) if isinstance(distance, int | float) else 0
@@ -346,7 +389,13 @@ def query_knowledge_graph(queries: list[str], n_results: int = 5) -> list[dict]:
         list[dict]: 每条查询对应的 Neo4j 查询结果列表
     """
     client = PersistentClient(path=CHROMA_PERSIST_DIR)
-    col = client.get_collection(COLLECTION_KG)
+    try:
+        col = client.get_collection(COLLECTION_KG)
+    except Exception as e:
+        print(f"[KG] 获取 Chroma 集合失败: {e}", flush=True)
+        raise ValueError(
+            f"无法获取知识图谱集合 '{COLLECTION_KG}'，请检查 ChromaDB 是否已初始化。\n原始错误: {e}"
+        )
 
     results = []
 
@@ -445,8 +494,8 @@ def query_single(text: str, n_results: int = 5) -> dict:
 # ─────────────────────────── CLI 入口 ─────────────────────────────
 
 if __name__ == "__main__":
-    from sys import argv
     from json import dumps
+    from sys import argv
 
     query = argv[1] if len(argv) > 1 else "汽车主题覆盖哪些学科"
     print(f"查询: {query}")

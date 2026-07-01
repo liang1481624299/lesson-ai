@@ -1,10 +1,11 @@
-import os
-from dotenv import load_dotenv
-import chromadb
-import pandas as pd
+from pathlib import Path
 import sys
 
-sys.path.insert(0, os.path.dirname(__file__))
+import chromadb
+from dotenv import load_dotenv
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lib.runtime_config import ensure_directory, get_chroma_resource_persist_dir
 
 load_dotenv()

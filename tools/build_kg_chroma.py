@@ -1,26 +1,27 @@
 import argparse
 import json
 import os
-import time
 from pathlib import Path
+import time
 from typing import Any
 
 import chromadb
-import requests
 from dotenv import load_dotenv
+import requests
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent
 BACKEND_DIR = BASE_DIR
 BACKEND_ENV = BACKEND_DIR / ".env"
 DEFAULT_NODES_FILE = BACKEND_DIR / "data" / "neo4j_nodes_semantic_texts.jsonl"
-DEFAULT_RELATIONSHIPS_FILE = (
-    BACKEND_DIR / "data" / "neo4j_relationships_semantic_texts.jsonl"
-)
+DEFAULT_RELATIONSHIPS_FILE = BACKEND_DIR / "data" / "neo4j_relationships_semantic_texts.jsonl"
 DEFAULT_CHROMA_DIR = BACKEND_DIR / "chroma_kg_db"
 COLLECTION_NAME = "knowledge_graph"
 
 SILICONFLOW_EMBED_URL = "https://api.siliconflow.cn/v1/embeddings"
 DEFAULT_SILICONFLOW_MODEL = "Qwen/Qwen3-Embedding-4B"
+
+ZHIPUAI_EMBED_URL = "https://open.bigmodel.cn/api/paas/v4/embeddings"
+DEFAULT_ZHIPUAI_MODEL = "embedding-3"
 
 
 def resolve_chroma_dir() -> Path:
@@ -78,7 +79,7 @@ def chroma_metadata(metadata: dict[str, Any]) -> dict[str, str | int | float | b
     return cleaned
 
 
-def get_embeddings(texts: list[str], api_key: str, model: str) -> list[list[float]]:
+def get_embeddings_siliconflow(texts: list[str], api_key: str, model: str) -> list[list[float]]:
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -95,16 +96,47 @@ def get_embeddings(texts: list[str], api_key: str, model: str) -> list[list[floa
             )
             response.raise_for_status()
             data = response.json()["data"]
-            return [
-                item["embedding"]
-                for item in sorted(data, key=lambda item: item["index"])
-            ]
+            return [item["embedding"] for item in sorted(data, key=lambda item: item["index"])]
         except Exception:
             if attempt == 2:
                 raise
             time.sleep(2**attempt)
 
     raise RuntimeError("SiliconFlow embedding request failed")
+
+
+def get_embeddings_zhipuai(texts: list[str], api_key: str, model: str) -> list[list[float]]:
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {"model": model, "input": texts}
+
+    for attempt in range(3):
+        try:
+            response = requests.post(
+                ZHIPUAI_EMBED_URL,
+                json=payload,
+                headers=headers,
+                timeout=60,
+            )
+            response.raise_for_status()
+            data = response.json()["data"]
+            return [item["embedding"] for item in sorted(data, key=lambda item: item["index"])]
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(2**attempt)
+
+    raise RuntimeError("ZhipuAI embedding request failed")
+
+
+def get_embeddings(
+    texts: list[str], api_key: str, model: str, provider: str = "siliconflow"
+) -> list[list[float]]:
+    if provider == "zhipuai":
+        return get_embeddings_zhipuai(texts, api_key, model)
+    return get_embeddings_siliconflow(texts, api_key, model)
 
 
 def write_records_to_chroma(
@@ -114,6 +146,7 @@ def write_records_to_chroma(
     model: str,
     batch_size: int,
     resume: bool,
+    provider: str = "siliconflow",
 ) -> int:
     chroma_dir.mkdir(parents=True, exist_ok=True)
     client = chromadb.PersistentClient(path=str(chroma_dir))
@@ -121,9 +154,7 @@ def write_records_to_chroma(
     if resume:
         collection = client.get_or_create_collection(
             name=COLLECTION_NAME,
-            metadata={
-                "description": "Neo4j knowledge graph node and relationship semantic index"
-            },
+            metadata={"description": "Neo4j knowledge graph node and relationship semantic index"},
         )
         existing = collection.get(include=[])
         existing_ids = set(existing.get("ids", []))
@@ -136,9 +167,7 @@ def write_records_to_chroma(
             pass
         collection = client.create_collection(
             name=COLLECTION_NAME,
-            metadata={
-                "description": "Neo4j knowledge graph node and relationship semantic index"
-            },
+            metadata={"description": "Neo4j knowledge graph node and relationship semantic index"},
         )
 
     total = 0
@@ -147,7 +176,7 @@ def write_records_to_chroma(
         ids = [record["id"] for record in batch]
         documents = [record["text"] for record in batch]
         metadatas = [chroma_metadata(record["metadata"]) for record in batch]
-        embeddings = get_embeddings(documents, api_key, model)
+        embeddings = get_embeddings(documents, api_key, model, provider=provider)
 
         collection.add(
             ids=ids,
@@ -172,19 +201,19 @@ def parse_args() -> argparse.Namespace:
         default=str(DEFAULT_RELATIONSHIPS_FILE),
         help="关系语义 JSONL 文件，默认读取 data/neo4j_relationships_semantic_texts.jsonl",
     )
-    parser.add_argument(
-        "--chroma-dir", help="Chroma 持久化目录，默认读取 CHROMA_PERSIST_DIR"
-    )
-    parser.add_argument(
-        "--api-key", help="SiliconFlow API key，默认读取 SILICONFLOW_API_KEY"
-    )
+    parser.add_argument("--chroma-dir", help="Chroma 持久化目录，默认读取 CHROMA_PERSIST_DIR")
+    parser.add_argument("--api-key", help="SiliconFlow API key，默认读取 SILICONFLOW_API_KEY")
     parser.add_argument(
         "--model", default=os.getenv("SILICONFLOW_MODEL", DEFAULT_SILICONFLOW_MODEL)
     )
-    parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument(
-        "--resume", action="store_true", help="跳过 Chroma 中已存在的记录"
+        "--embed-provider",
+        choices=["siliconflow", "zhipuai"],
+        default="siliconflow",
+        help="Embedding 提供商（默认 siliconflow）",
     )
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--resume", action="store_true", help="跳过 Chroma 中已存在的记录")
     parser.add_argument(
         "--include-node-records",
         action="store_true",
@@ -198,36 +227,51 @@ def main() -> None:
     load_dotenv(BASE_DIR / ".env", override=False)
     args = parse_args()
 
-    api_key = args.api_key or os.getenv("SILICONFLOW_API_KEY")
+    api_key = args.api_key
+    provider = args.embed_provider
+    model = args.model
     if not api_key:
-        raise ValueError("缺少 SILICONFLOW_API_KEY")
+        if provider == "zhipuai":
+            api_key = os.getenv("ZHIPUAI_API_KEY")
+            if not model or model == DEFAULT_SILICONFLOW_MODEL:
+                model = os.getenv("ZHIPUAI_EMBED_MODEL", DEFAULT_ZHIPUAI_MODEL)
+        else:
+            api_key = os.getenv("SILICONFLOW_API_KEY")
+    if not api_key:
+        raise ValueError(f"缺少 {provider.upper()}_API_KEY")
 
-    chroma_dir = (
-        Path(args.chroma_dir).resolve() if args.chroma_dir else resolve_chroma_dir()
-    )
+    chroma_dir = Path(args.chroma_dir).resolve() if args.chroma_dir else resolve_chroma_dir()
     node_records = load_jsonl(Path(args.nodes_file))
     relationship_records = load_jsonl(Path(args.relationships_file))
-    records = node_records + relationship_records if args.include_node_records else relationship_records
+    records = (
+        node_records + relationship_records if args.include_node_records else relationship_records
+    )
     records = ensure_unique_record_ids(records)
     if not records:
         raise ValueError("没有可写入 Chroma 的语义记录")
 
     print(f"Node records: {len(node_records)}")
     print(f"Relationship records: {len(relationship_records)}")
-    print(f"Indexed node records: {sum(1 for record in records if record.get('metadata', {}).get('kind') == 'node')}")
-    print(f"Indexed relationship records: {sum(1 for record in records if record.get('metadata', {}).get('kind') == 'relationship')}")
+    print(
+        f"Indexed node records: {sum(1 for record in records if record.get('metadata', {}).get('kind') == 'node')}"
+    )
+    print(
+        f"Indexed relationship records: {sum(1 for record in records if record.get('metadata', {}).get('kind') == 'relationship')}"
+    )
     print(f"Records: {len(records)}")
     print(f"Chroma dir: {chroma_dir}")
     print(f"Collection: {COLLECTION_NAME}")
-    print(f"Embedding model: {args.model}")
+    print(f"Embedding provider: {provider}")
+    print(f"Embedding model: {model}")
 
     count = write_records_to_chroma(
         records=records,
         chroma_dir=chroma_dir,
         api_key=api_key,
-        model=args.model,
+        model=model,
         batch_size=args.batch_size,
         resume=args.resume,
+        provider=provider,
     )
     print(f"Done. Chroma {COLLECTION_NAME}: {count} records")
 
