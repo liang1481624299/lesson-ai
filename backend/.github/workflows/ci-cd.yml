@@ -1,0 +1,175 @@
+name: Backend CI/CD
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: PR 校验
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.8.15"
+
+      - name: Install runtime dependencies
+        run: uv sync --frozen --no-dev
+
+      - name: Lint
+        run: uvx ruff check main.py lib/neo4j_client.py lib/runtime_config.py lib/user_auth.py tests
+
+      - name: Test
+        run: uv run python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: local/backend-ci-check:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test image import
+        run: docker run --rm --entrypoint python local/backend-ci-check:latest -c "import main"
+
+  deploy:
+    name: 触发 1Panel 本机构建部署
+    needs: ci
+    if: >
+      github.event_name != 'pull_request' &&
+      github.ref_name == 'master'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Resolve deploy settings
+        id: deploy_config
+        env:
+          ONEPANEL_GIT_BRANCH_VAR: ${{ vars.ONEPANEL_GIT_BRANCH }}
+        run: |
+          if [ -z "${{ secrets.ONEPANEL_SSH_HOST }}" ] || \
+             [ -z "${{ secrets.ONEPANEL_SSH_USER }}" ] || \
+             [ -z "${{ secrets.ONEPANEL_SSH_KEY }}" ] || \
+             [ -z "${{ vars.ONEPANEL_DEPLOY_PATH }}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping backend deploy because 1Panel SSH/deploy path variables are not fully configured."
+            exit 0
+          fi
+
+          DEPLOY_BRANCH="${ONEPANEL_GIT_BRANCH_VAR:-$GITHUB_REF_NAME}"
+
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "deploy_branch=$DEPLOY_BRANCH" >> "$GITHUB_OUTPUT"
+
+      - name: Update stack through the 1Panel compose path
+        if: steps.deploy_config.outputs.ready == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.ONEPANEL_SSH_HOST }}
+          username: ${{ secrets.ONEPANEL_SSH_USER }}
+          key: ${{ secrets.ONEPANEL_SSH_KEY }}
+          port: ${{ vars.ONEPANEL_SSH_PORT != '' && vars.ONEPANEL_SSH_PORT || '22' }}
+          command_timeout: 90m
+          script: |
+            set -eu
+
+            DEPLOY_PATH="${{ vars.ONEPANEL_DEPLOY_PATH }}"
+            COMPOSE_FILE="${{ vars.ONEPANEL_COMPOSE_FILE != '' && vars.ONEPANEL_COMPOSE_FILE || 'deploy/compose/docker-compose.prod.yml' }}"
+            ENV_FILE="${{ vars.ONEPANEL_ENV_FILE != '' && vars.ONEPANEL_ENV_FILE || '/opt/1panel/stacks/env/backend.env' }}"
+            DEPLOY_BRANCH="${{ steps.deploy_config.outputs.deploy_branch }}"
+            REPO_HTTPS_URL="https://github.com/${{ github.repository }}.git"
+            REPO_SSH_URL="git@github.com:${{ github.repository }}.git"
+            AUTH_GIT_TOKEN="${{ secrets.ONEPANEL_GIT_TOKEN }}"
+
+            fetch_origin() {
+              if [ -n "$AUTH_GIT_TOKEN" ]; then
+                auth_header="$(printf 'x-access-token:%s' "$AUTH_GIT_TOKEN" | base64 | tr -d '\n')"
+                git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" fetch --prune origin "$DEPLOY_BRANCH"
+              else
+                git fetch --prune origin "$DEPLOY_BRANCH"
+              fi
+            }
+
+            clone_repo() {
+              if [ -n "$AUTH_GIT_TOKEN" ]; then
+                auth_header="$(printf 'x-access-token:%s' "$AUTH_GIT_TOKEN" | base64 | tr -d '\n')"
+                git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" clone --branch "$DEPLOY_BRANCH" --single-branch "$REPO_HTTPS_URL" "$DEPLOY_PATH"
+              else
+                git clone --branch "$DEPLOY_BRANCH" --single-branch "$REPO_SSH_URL" "$DEPLOY_PATH"
+              fi
+            }
+
+            mkdir -p "$DEPLOY_PATH"
+
+            if [ -d "$DEPLOY_PATH/.git" ]; then
+              cd "$DEPLOY_PATH"
+              if [ -n "$AUTH_GIT_TOKEN" ]; then
+                git remote set-url origin "$REPO_HTTPS_URL"
+              else
+                git remote set-url origin "$REPO_SSH_URL"
+              fi
+              fetch_origin
+              if git show-ref --verify --quiet "refs/heads/$DEPLOY_BRANCH"; then
+                git checkout "$DEPLOY_BRANCH"
+              else
+                git checkout -b "$DEPLOY_BRANCH" "origin/$DEPLOY_BRANCH"
+              fi
+              git reset --hard "origin/$DEPLOY_BRANCH"
+            else
+              if [ -n "$(ls -A "$DEPLOY_PATH" 2>/dev/null)" ]; then
+                echo "DEPLOY_PATH exists but is not a git repository: $DEPLOY_PATH"
+                echo "Please clean this directory or initialize it as the backend repository."
+                exit 1
+              fi
+
+              clone_repo
+              cd "$DEPLOY_PATH"
+              if [ -n "$AUTH_GIT_TOKEN" ]; then
+                git remote set-url origin "$REPO_HTTPS_URL"
+              fi
+            fi
+
+            if [ -n "${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}" ]; then
+              export COMPOSE_PROJECT_NAME="${{ vars.ONEPANEL_COMPOSE_PROJECT_NAME }}"
+            fi
+
+            case "$ENV_FILE" in
+              /*) ;;
+              *)
+                echo "ONEPANEL_ENV_FILE must be an absolute path outside the repository, for example /opt/1panel/stacks/env/backend.env"
+                exit 1
+                ;;
+            esac
+
+            if [ ! -f "$ENV_FILE" ]; then
+              echo "Missing runtime env file: $ENV_FILE"
+              echo "Create it from .env.example outside the repository and fill real secrets before enabling deploy."
+              exit 1
+            fi
+
+            docker network create ges-runtime 2>/dev/null || true
+            docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" build backend
+            docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d backend

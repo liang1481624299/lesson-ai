@@ -1,0 +1,20 @@
+# Guard file only. Do not use this file for production.
+#
+# Production:
+#   docker compose --env-file /opt/1panel/stacks/env/backend.env \
+#     -f deploy/compose/docker-compose.prod.yml up -d backend
+#
+# Local development:
+#   docker compose -f docker-compose.dev.yml up --build
+
+services:
+  do-not-use-root-compose:
+    image: alpine:3.20
+    command:
+      - sh
+      - -c
+      - |
+        echo "This root docker-compose.yml is intentionally disabled."
+        echo "Use docker-compose.dev.yml for local development."
+        echo "Use deploy/compose/docker-compose.prod.yml for 1Panel production."
+        exit 1

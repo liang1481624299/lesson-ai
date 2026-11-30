@@ -1,0 +1,57 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+.venv/
+
+# IDE & editors
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# vexp cache
+.vexp/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Database files
+*.sqlite3
+*.db
+user_auth.db
+chroma_excel_db/
+chroma_kg_db/
+
+
+
+# 临时工作区（作业/实验，不追踪）
+docs/临时文件夹/
+
+# Cache & tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Runtime operation backups
+ops/mongodb/*.inspect.backup.*.json
+ops/mongodb/data/
+
+# Neo4j local data
+data/neo4j/
+neo4j-data/
+
+# 临时工具脚本（非项目核心代码）
+_check_neo4j.py
+_import2.py
+_import_neo4j.py
+tools/__pycache__/

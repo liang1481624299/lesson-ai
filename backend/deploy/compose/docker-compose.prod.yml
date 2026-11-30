@@ -1,0 +1,50 @@
+services:
+  backend:
+    image: ${BACKEND_IMAGE:-ges-backend:local}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-8000}:${SERVER_PORT:-8000}"
+    environment:
+      SERVER_PORT: "${SERVER_PORT:-8000}"
+      ZHIPUAI_API_KEY: "${ZHIPUAI_API_KEY:?ZHIPUAI_API_KEY is required}"
+      NEO4J_URI: "${NEO4J_URI:-}"
+      NEO4J_USERNAME: "${NEO4J_USERNAME:-}"
+      NEO4J_PASSWORD: "${NEO4J_PASSWORD:-}"
+      NEO4J_REQUIRED: "${NEO4J_REQUIRED:-false}"
+      USER_AUTH_DB_PATH: "${USER_AUTH_DB_PATH:-/data/user_auth.db}"
+      SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-168}"
+      CHROMA_PERSIST: "${CHROMA_PERSIST:-false}"
+      CHROMA_PERSIST_DIR: "/data/chroma_kg_db"
+      CHROMA_RESOURCE_PERSIST_DIR: "/data/chroma_excel_db"
+      MONGODB_URI: "${MONGODB_URI:-mongodb://mongodb:27017}"
+      MONGODB_DB: "${MONGODB_DB:-prep_system}"
+    command:
+      - sh
+      - -c
+      - exec uvicorn main:app --host 0.0.0.0 --port "${SERVER_PORT:-8000}"
+    volumes:
+      - backend_data:/data
+    networks:
+      ges-runtime:
+        aliases:
+          - backend
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import os, urllib.request; port = os.getenv('SERVER_PORT', '8000'); urllib.request.urlopen(f'http://127.0.0.1:{port}/ready')"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  backend_data:
+    driver: local
+
+networks:
+  ges-runtime:
+    external: true
+    name: ges-runtime

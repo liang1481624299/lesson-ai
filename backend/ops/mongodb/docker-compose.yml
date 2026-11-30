@@ -1,0 +1,33 @@
+services:
+  mongodb:
+    image: mongo:7
+    container_name: compose-mongodb-1
+    command:
+      - mongod
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+      - mongo_configdb:/data/configdb
+    networks:
+      compose_default:
+        aliases:
+          - mongodb
+      ges-runtime:
+        aliases:
+          - mongodb
+
+volumes:
+  mongo_data:
+    external: true
+    name: mongo_data
+  mongo_configdb:
+    external: true
+    name: 157202f91ceeeb73076198d9de7787e28de6d70ebb7a73392ca659bb059f72b0
+
+networks:
+  compose_default:
+    external: true
+    name: compose_default
+  ges-runtime:
+    external: true
+    name: ges-runtime
